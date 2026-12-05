@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { disposeModels } from './resources.ts';
-import { findHumanoidRig, LimbIK } from './rig.ts';
+import { wristAlignment } from './wrist.ts';
+import { findHumanoidRig, LimbIK, type HumanoidRig } from './rig.ts';
 
 interface HandPose {
 	position: THREE.Vector3;
@@ -21,7 +22,6 @@ export interface AvatarFrame {
 }
 
 const MODEL_FORWARD = new THREE.Vector3( 0, 0, 1 );
-const CONTROLLER_FORWARD = new THREE.Vector3( 0, 0, - 1 );
 const FACE_CAMERA_FORWARD = new THREE.Quaternion().setFromAxisAngle( THREE.Object3D.DEFAULT_UP, Math.PI );
 const SIDES = [ 0, 1 ] as const;
 
@@ -34,26 +34,12 @@ interface AvatarSide {
 	elbowPole: THREE.Vector3;
 }
 
-function wristAlignment( arm: LimbIK ) {
-
-	// Use a finger bone when available, since a wrist can be bent in the bind pose.
-	const finger = arm.tip.children.find( ( child ) => child instanceof THREE.Bone && /middle/i.test( child.name ) );
-	const direction = arm.tip.getWorldPosition( new THREE.Vector3() );
-	const reference = ( finger ?? arm.lower ).getWorldPosition( new THREE.Vector3() );
-	direction.sub( reference );
-	if ( finger ) direction.negate();
-	if ( direction.lengthSq() < 1e-10 ) direction.copy( CONTROLLER_FORWARD );
-	return new THREE.Quaternion().setFromUnitVectors( direction.normalize(), CONTROLLER_FORWARD )
-		.multiply( arm.tip.getWorldQuaternion( new THREE.Quaternion() ) );
-
-}
-
 export class AvatarModel {
 
 	readonly group = new THREE.Group();
-	readonly rig;
-	private rest;
-	private sides;
+	readonly rig: HumanoidRig;
+	private rest: { bone: THREE.Bone; quaternion: THREE.Quaternion }[];
+	private sides: AvatarSide[];
 	private eyeOffset = new THREE.Vector3();
 	private headAlignment = new THREE.Quaternion();
 	private stepDirection = new THREE.Vector3();
@@ -64,6 +50,7 @@ export class AvatarModel {
 	private parentRotation = new THREE.Quaternion();
 	private phase = 0;
 	private speed = 0;
+	private headScale = new THREE.Vector3();
 	private bodyYaw: number | null = null;
 
 	constructor( readonly model: THREE.Group, eyeHeight: number ) {
@@ -107,7 +94,8 @@ export class AvatarModel {
 		rig.head.getWorldQuaternion( this.headAlignment ).premultiply( FACE_CAMERA_FORWARD );
 		this.rest = Object.values( rig ).map( ( bone ) => ( { bone, quaternion: bone.quaternion.clone() } ) );
 		// The local player's head must not enclose either desktop or XR cameras.
-		rig.head.scale.multiplyScalar( 0.001 );
+		this.headScale.copy( rig.head.scale );
+		this.setFirstPerson( true );
 		model.traverse( ( node ) => {
 
 			// Imported bounds describe the bind pose, not the IK pose.
@@ -218,6 +206,13 @@ export class AvatarModel {
 		}
 		// The solver updates joint paths on demand. Publish the completed pose once.
 		this.group.updateMatrixWorld( true );
+
+	}
+
+	setFirstPerson( firstPerson: boolean ) {
+
+		this.rig.head.scale.copy( this.headScale ).multiplyScalar( firstPerson ? 0.001 : 1 );
+		this.rig.head.updateWorldMatrix( true, true );
 
 	}
 

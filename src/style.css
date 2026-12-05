@@ -664,6 +664,7 @@ kbd {
 	gap: 6px;
 }
 #radar[hidden] { display: none; }
+.third-person-active #radar { top: auto; bottom: 16px; }
 #radar-canvas {
 	width: 256px;
 	height: 256px;

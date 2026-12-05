@@ -44,6 +44,10 @@ export class AvatarController {
 
 	}
 
+	get heading() { return this.current ? this.current.group.rotation.y - Math.PI : 0; }
+
+	setFirstPerson( value: boolean ) { this.current?.setFirstPerson( value ); }
+
 	get active() { return this.current !== null; }
 
 	update( dt: number, frame: AvatarFrame ) { this.current?.update( dt, frame ); }

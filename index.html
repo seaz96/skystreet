@@ -103,6 +103,23 @@
 				</div>
 				<details><summary>Требования к модели</summary><p>Нужен GLB или glTF 2.0. Для glTF выберите модель вместе с .bin и текстурами или всю папку модели. Экспортируйте без Draco и текстур KTX2, в A- или T-позе: +Y вверх, лицо к +Z. Кости: Head, Left/Right Arm, ForeArm, Hand, UpLeg, Leg, Foot (Mixamo); либо head, upper_arm.L/R, forearm.L/R, hand.L/R, thigh.L/R, shin.L/R, foot.L/R (Blender). Тазовый узел определяется по иерархии, если Hips/pelvis отсутствует. Сжатие Meshopt поддерживается. Тяжёлые модели могут снизить частоту кадров, особенно на Quest. Голова скрыта от камеры первого лица.</p></details>
 				<p id="avatar-status" role="status" aria-live="polite">Стандартные руки героя.</p>
+				<details id="third-person-settings">
+					<summary>Вид от третьего лица</summary>
+					<label class="switch-row">
+						<span class="text"><b>Показывать персонажа</b><span>Окно справа вверху. В VR камеру можно настроить в меню → Камера.</span></span>
+						<span class="switch"><input type="checkbox" id="third-person-enabled" /><span class="track"></span><span class="handle"><span class="icon">check</span></span></span>
+					</label>
+					<label class="switch-row">
+						<span class="text">Поворачивать камеру вместе с персонажем</span>
+						<span class="switch"><input type="checkbox" id="third-person-follow" checked /><span class="track"></span><span class="handle"><span class="icon">check</span></span></span>
+					</label>
+					<div class="sliders">
+						<label class="slider"><span class="row">Поворот вокруг персонажа<span class="value"></span></span><input type="range" min="-180" max="180" step="1" data-camera="yaw" /></label>
+						<label class="slider"><span class="row">Наклон камеры<span class="value"></span></span><input type="range" min="-45" max="75" step="1" data-camera="pitch" /></label>
+						<label class="slider"><span class="row">Расстояние<span class="value"></span></span><input type="range" min="1" max="12" step="0.1" data-camera="distance" /></label>
+						<label class="slider"><span class="row">Высота точки обзора<span class="value"></span></span><input type="range" min="0" max="2.5" step="0.1" data-camera="height" /></label>
+					</div>
+				</details>
 				<label class="switch-row">
 					<span class="text"><b>Комфорт-виньетка</b><span>Затемняет края при быстром движении, меньше укачивает</span></span>
 					<span class="switch"><input type="checkbox" id="comfort" checked /><span class="track"></span><span class="handle"><span class="icon">check</span></span></span>

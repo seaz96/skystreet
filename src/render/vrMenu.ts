@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { colors, alpha, font, icon, shape, parseHints, drawHints, type Colors } from '../ui/m3.ts';
+import type { ThirdPersonSettings } from './thirdPersonView.ts';
 import type { Input } from '../physics/input.ts';
 
 // Элемент меню в пикселях canvas: кнопка (id), полоска значения (bar), подпись (text: true) или образец цвета (swatch)
@@ -43,6 +44,7 @@ export interface MenuState {
 	vol?: Record<string, number>;
 	seat?: { fwd: number; up: number };
 	web?: { range: number; len: number };
+	camera?: ThirdPersonSettings & { editing: boolean; available: boolean };
 	areaTypes?: string[];
 	areas?: Record<string, { c: string; o: number }>;
 }
@@ -64,7 +66,7 @@ const ICON_OF: Record<string, string> = {
 	'layer:roads': 'add_road', 'layer:lawns': 'park', 'layer:grass': 'grass', 'layer:fences': 'fence', 'layer:trees': 'forest', 'layer:imagery': 'public', 'layer:nearDetail': 'domain', 'layer:radar': 'my_location',
 	'map:test': 'location_city', 'page:heroes': 'expand_more', 'page:vehicles': 'expand_more',
 };
-const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта', mods: 'Моды', heroes: 'Герои', vehicles: 'Транспорт' };
+const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта', mods: 'Моды', heroes: 'Герои', vehicles: 'Транспорт', camera: 'Камера' };
 const HERO_ROW = 5;
 const SPAWN_ROWS = 8;
 
@@ -219,6 +221,29 @@ export class VRMenu {
 
 		};
 
+		if ( this.page === 'camera' ) {
+
+			const camera = s.camera;
+			row( 112, [
+				{ id: 'camera:enabled', label: 'Вид от третьего лица', active: camera?.enabled },
+				{ id: 'camera:followYaw', label: 'Поворот за персонажем', active: camera?.followYaw },
+			], 64 );
+			stepper( 'camera:yaw', 'Поворот', `${Math.round( camera?.yaw ?? 150 )}°`, 40, 502, 222 );
+			stepper( 'camera:pitch', 'Наклон', `${Math.round( camera?.pitch ?? 12 )}°`, 522, W - 40, 222 );
+			stepper( 'camera:distance', 'Расстояние', `${( camera?.distance ?? 4 ).toFixed( 1 )} м`, 40, 502, 300 );
+			stepper( 'camera:height', 'Точка обзора', `${( camera?.height ?? 1 ).toFixed( 1 )} м`, 522, W - 40, 300 );
+			row( 400, [
+				{ id: 'camera:edit', label: s.vr ? 'Управлять стиками' : 'Настроить клавишами', active: camera?.editing, disabled: camera?.editing || ! camera?.available },
+				{ id: 'camera:pin', label: s.vr ? 'Закрепить · A' : 'Закрепить · Пробел', disabled: ! camera?.editing },
+				{ id: 'camera:cancel', label: s.vr ? 'Отмена · B' : 'Отмена · R', disabled: ! camera?.editing },
+			], 64 );
+			row( 552, [ { id: 'camera:reset', label: 'Сбросить положение' } ], 62 );
+			row( 640, [ { id: 'page:main', label: 'Назад' }, { id: 'close', label: 'Продолжить', primary: true } ], 78 );
+			this.buttons = B;
+			return;
+
+		}
+
 		if ( this.page === 'settings' ) {
 
 			const L = s.layers || {};
@@ -246,7 +271,7 @@ export class VRMenu {
 			stepper( 'web:range', 'Дальность паутины', `${web.range} м`, 40, 502, 478 );
 			stepper( 'web:len', 'Длина нити', `${web.len} м`, 522, W - 40, 478 );
 			row( 552, [ { id: 'page:areas', label: 'Полигоны и цвета' }, { id: 'layer:nearDetail', label: 'Детализация вблизи', active: L.nearDetail !== false }, { id: 'layer:radar', label: 'Радар', active: L.radar !== false } ], 62 );
-			row( 640, [ { id: 'page:main', label: 'Назад' }, { id: 'close', label: 'Продолжить', primary: true } ], 78 );
+			row( 640, [ { id: 'page:main', label: 'Назад' }, { id: 'page:camera', label: 'Камера' }, { id: 'close', label: 'Продолжить', primary: true } ], 78 );
 			this.buttons = B;
 			return;
 
@@ -365,7 +390,7 @@ export class VRMenu {
 			{ id: 'page:mods', label: 'Моды' },
 			{ id: s.vr ? 'exit-vr' : 'exit-pc', label: s.vr ? 'Выйти из VR' : 'В главное меню' },
 		], 62 );
-		row( 626, [ { id: 'close', label: 'Продолжить', primary: true } ], 78 );
+		row( 626, [ { id: 'page:camera', label: 'Камера' }, { id: 'close', label: 'Продолжить', primary: true } ], 78 );
 		this.buttons = B;
 
 	}
@@ -401,7 +426,13 @@ export class VRMenu {
 
 		};
 
-		if ( this.page === 'settings' ) {
+		if ( this.page === 'camera' ) {
+
+			label( 'Окно с персонажем справа вверху', 98 );
+			label( s.vr ? 'Правый стик — поворот и наклон' : 'Стрелки — поворот и наклон', 490 );
+			label( s.vr ? 'Левый — расстояние и высота · A — закрепить · B — отмена' : 'W/S — расстояние · A/D — высота · Пробел — закрепить · R — отмена', 526 );
+
+		} else if ( this.page === 'settings' ) {
 
 			label( 'Что показывать', 98 );
 			label( 'Громкость', 206 );

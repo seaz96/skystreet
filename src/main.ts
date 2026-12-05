@@ -11,6 +11,7 @@ import { Cable } from './render/cables.ts';
 import { HandModel, VEHICLE_LOOK } from './render/handModel.ts';
 import { AvatarController } from './avatar/ui.ts';
 import type { AvatarFrame } from './avatar/model.ts';
+import { ThirdPersonView, thirdPersonSettings, CAMERA_LIMITS, type CameraAxis, type ThirdPersonSettings } from './render/thirdPersonView.ts';
 import { Cape } from './render/cape.ts';
 import { Banner } from './render/hud.ts';
 import { WristPanel } from './render/wristPanel.ts';
@@ -162,11 +163,13 @@ const settings: {
 	areas: Record<string, { c: string; o: number }>;
 	seat: Record<string, number> & { fwd: number; up: number };
 	web: Record<string, number> & { range: number; len: number };
+	camera: ThirdPersonSettings;
 } = {
 	layers: { roads: true, lawns: true, grass: true, fences: true, trees: true, imagery: true, nearDetail: true, radar: true },
 	vol: { master: 0.8, sfx: 1, wind: 1, engine: 1 },
 	areas: JSON.parse( JSON.stringify( AREA_DEFAULTS ) ),
 	seat: { fwd: 0, up: 0 }, // м: сдвиг глаз в кресле (вперёд — ближе к ручкам)
+	camera: thirdPersonSettings(),
 	web: { range: 80, len: 80 }, // паутина: дальность выстрела и наибольшая длина нити, м
 };
 try {
@@ -179,6 +182,7 @@ try {
 		for ( const t of Object.keys( settings.areas ) ) Object.assign( settings.areas[ t ], saved.areas?.[ t ] );
 		Object.assign( settings.seat, saved.seat );
 		Object.assign( settings.web, saved.web );
+		settings.camera = thirdPersonSettings( saved.camera || {} );
 
 	}
 
@@ -239,6 +243,8 @@ const audio = new GameAudio();
 audio.setVolumes( settings.vol );
 const hands = [ new HandModel( 0 ), new HandModel( 1 ) ];
 for ( const h of hands ) scene.add( h.root );
+const thirdPerson = new ThirdPersonView( settings.camera );
+camera.add( thirdPerson.screen );
 const avatar = new AvatarController( scene, CFG.feetBelowCenter + CFG.eyeAboveCenter );
 const avatarFrame: AvatarFrame = {
 	headPosition: new THREE.Vector3(), headRotation: new THREE.Quaternion(), headYaw: 0,
@@ -268,6 +274,8 @@ const vrMap = new VRMapPanel();
 scene.add( ...vrMap.objects );
 const actionWheel = new ActionWheel();
 rig.add( actionWheel.mesh );
+
+const thirdPersonOverlays = [ camera, ...menu.objects, ...vrMap.objects, actionWheel.mesh ];
 
 const cables = [ new Cable(), new Cable() ];
 for ( const c of cables ) scene.add( c.group );
@@ -719,6 +727,26 @@ function el( tag: string, cls: string, ...kids: ( Node | string )[] ) {
 
 }
 
+function applyCameraSettings( save = true ) {
+
+	const enabled = $<HTMLInputElement>( 'third-person-enabled' );
+	const follow = $<HTMLInputElement>( 'third-person-follow' );
+	enabled.checked = settings.camera.enabled;
+	follow.checked = settings.camera.followYaw;
+	document.querySelectorAll<HTMLInputElement>( '#third-person-settings input[data-camera]' ).forEach( ( element ) => {
+
+		const key = element.dataset.camera as CameraAxis;
+		const value = settings.camera[ key ];
+		element.value = String( value );
+		sliderValue( element, key === 'yaw' || key === 'pitch' ? `${Math.round( value )}°` : `${value.toFixed( 1 )} м` );
+		paintRange( element );
+
+	} );
+	if ( save ) store.set( 'settings', JSON.stringify( settings ) );
+	if ( menu.open ) menu.setState( menuState() );
+
+}
+
 function applySettings( save = true ) {
 
 	for ( const [ k, on ] of Object.entries( settings.layers ) ) world?.setLayer?.( k, on );
@@ -751,6 +779,7 @@ function applySettings( save = true ) {
 
 	} );
 	document.querySelectorAll<HTMLInputElement>( 'input[type=range]' ).forEach( paintRange );
+	applyCameraSettings( false );
 	if ( save ) store.set( 'settings', JSON.stringify( settings ) );
 	syncRadarVisibility();
 	if ( menu.open ) menu.setState( menuState() );
@@ -870,6 +899,7 @@ function menuState(): MenuState {
 		areaTypes: AREA_ORDER.filter( ( t ) => t === 'ground' ? !! world?.setAreaStyle : world?.areaTypes?.includes( t ) ),
 		seat: { ...settings.seat },
 		web: { ...settings.web },
+		camera: { ...settings.camera, editing: thirdPerson.editing, available: avatar.active },
 		vr: renderer.xr.isPresenting,
 		hint: seated ? vehicleHint( seated ) : heroHint(),
 	};
@@ -1107,6 +1137,7 @@ function closeMap( relock = true ) {
 
 function openMenu( page = 'main' ) {
 
+	finishCameraEdit();
 	if ( vrMap.open ) vrMap.hide();
 	if ( pcMapOpen ) closePcMap( false, false );
 	// в осях rig (кресло транспорта или комната): голова и взгляд локально, «верх» — верх кабины
@@ -1118,7 +1149,18 @@ function openMenu( page = 'main' ) {
 
 }
 
+function finishCameraEdit( pin = true ) {
+
+	if ( ! thirdPerson.editing ) return;
+	thirdPerson.finishEdit( pin );
+	maskSticks = true;
+	applyCameraSettings();
+
+}
+
 function closeMenu() {
+
+	finishCameraEdit();
 
 	menu.hide();
 	maskTriggers = true; // курок, которым нажали «Продолжить», не должен выстрелить
@@ -1132,6 +1174,45 @@ function menuAction( id: string ) {
 	const [ kind, arg ] = id.split( ':' );
 	switch ( kind ) {
 
+		case 'camera': {
+
+			const [ , action, direction ] = id.split( ':' );
+			switch ( action ) {
+
+				case 'enabled':
+					thirdPerson.finishEdit();
+					settings.camera.enabled = ! settings.camera.enabled;
+					break;
+				case 'followYaw':
+					settings.camera.followYaw = ! settings.camera.followYaw;
+					break;
+				case 'edit':
+					cameraMenuTimer = 0;
+					thirdPerson.beginEdit();
+					break;
+				case 'pin':
+				case 'cancel':
+					thirdPerson.finishEdit( action === 'pin' );
+					maskSticks = true;
+					break;
+				case 'reset':
+					thirdPerson.finishEdit();
+					Object.assign( settings.camera, thirdPersonSettings(), { enabled: settings.camera.enabled } );
+					break;
+				default: {
+
+					const axis = action as CameraAxis;
+					const limit = CAMERA_LIMITS[ axis ];
+					if ( ! limit ) return;
+					settings.camera[ axis ] = THREE.MathUtils.clamp( settings.camera[ axis ] + ( direction === '+' ? limit.step : - limit.step ), limit.min, limit.max );
+
+				}
+
+			}
+			applyCameraSettings( ! thirdPerson.editing );
+			break;
+
+		}
 		case 'mode':
 			sim!.setMode( arg );
 			break;
@@ -1891,6 +1972,31 @@ document.querySelectorAll<HTMLElement>( '#worlds a.map-card[data-world]' ).forEa
 
 } ) );
 
+$<HTMLInputElement>( 'third-person-enabled' ).addEventListener( 'change', ( event ) => {
+
+	settings.camera.enabled = ( event.target as HTMLInputElement ).checked;
+	applyCameraSettings();
+
+} );
+$<HTMLInputElement>( 'third-person-follow' ).addEventListener( 'change', ( event ) => {
+
+	settings.camera.followYaw = ( event.target as HTMLInputElement ).checked;
+	applyCameraSettings();
+
+} );
+document.querySelectorAll<HTMLInputElement>( '#third-person-settings input[data-camera]' ).forEach( ( element ) => {
+
+	element.addEventListener( 'input', () => {
+
+		const key = element.dataset.camera as CameraAxis;
+		const { min, max } = CAMERA_LIMITS[ key ];
+		settings.camera[ key ] = THREE.MathUtils.clamp( Number( element.value ), min, max );
+		applyCameraSettings();
+
+	} );
+
+} );
+
 document.querySelectorAll<HTMLInputElement>( '#layers input[data-layer]' ).forEach( ( el ) => el.addEventListener( 'change', () => {
 
 	settings.layers[ el.dataset.layer! ] = el.checked;
@@ -2057,6 +2163,7 @@ ui.enterVR.addEventListener( 'click', async () => {
 		banner.show( sim!.mode.label, heroHint( false ) + ' · Запястье — меню', 5 );
 		session.addEventListener( 'end', () => {
 
+			finishCameraEdit();
 			journal.add( 'VR: сессия закончилась' );
 			ui.menu.hidden = false;
 			hadHead = false;
@@ -2107,6 +2214,7 @@ desktop.onLockChange = ( locked ) => {
 	ui.menu.hidden = locked;
 	ui.hud.hidden = ! locked;
 	ui.cross.hidden = ! locked;
+	if ( ! locked ) finishCameraEdit();
 	if ( ! locked && menu.open ) menu.hide();
 	if ( ! locked && actionWheel.open ) actionWheel.cancel();
 	if ( ! locked ) maskSticks = false;
@@ -2165,6 +2273,8 @@ const _yAxis = new THREE.Vector3( 0, 1, 0 );
 const _one = new THREE.Vector3( 1, 1, 1 );
 const _tip = new THREE.Vector3();
 const _tip2 = new THREE.Vector3();
+let cameraMenuTimer = 0;
+let thirdPersonDesktopVisible = false;
 let hudTimer = 0;
 let ledTimer = 0;
 
@@ -2588,7 +2698,24 @@ function update( dt: number ) {
 	if ( menu.open ) {
 
 		if ( actionWheel.open ) actionWheel.cancel();
+		if ( menu.page === 'camera' && thirdPerson.editing ) {
+
+			thirdPerson.updateControls( input, dt );
+			cameraMenuTimer += dt;
+			if ( input.aDown || input.bDown ) {
+
+				finishCameraEdit( input.aDown );
+
+			} else if ( cameraMenuTimer >= 0.15 ) {
+
+				cameraMenuTimer = 0;
+				menu.setState( menuState() );
+
+			}
+
+		}
 		const id = menu.update( input );
+		if ( thirdPerson.editing && menu.page !== 'camera' ) finishCameraEdit();
 		if ( id ) menuAction( id );
 		if ( ! sim ) return;
 		// игра на паузе: мир стоит, руки и меню живут
@@ -2881,6 +3008,17 @@ function render( dt: number ) {
 	camera.getWorldPosition( _v );
 	banner.update( dt );
 	sky.position.copy( _v );
+	if ( sim ) thirdPerson.render(
+		renderer, scene, camera, avatar, _v, sim.player.pos.y - CFG.feetBelowCenter,
+		renderer.xr.isPresenting || playing, thirdPersonOverlays,
+	);
+	const showInset = thirdPerson.screen.visible && ! renderer.xr.isPresenting;
+	if ( thirdPersonDesktopVisible !== showInset ) {
+
+		thirdPersonDesktopVisible = showInset;
+		document.body.classList.toggle( 'third-person-active', showInset );
+
+	}
 	renderer.render( scene, camera );
 
 }

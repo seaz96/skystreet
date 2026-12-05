@@ -1,10 +1,11 @@
-// End-to-end GLB upload, persistence, replacement and GPU cleanup in the built game.
+// End-to-end avatar imports, palm alignment, third-person camera and GPU cleanup.
 // bun tools/avatar.ts https://localhost:4173 [optional real humanoid.glb]
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchBrowser } from './browser.ts';
+import { POSE } from '../src/render/handPose.ts';
 import { PNG } from 'pngjs';
 import { humanoidGlb, humanoidGltf } from '../tests/helpers/avatar.ts';
 
@@ -78,12 +79,78 @@ try {
 	} );
 	assert.ok( pose.hands.every( ( distance ) => distance < 0.01 ), JSON.stringify( pose ) );
 	assert.ok( pose.generatedGlovesHidden );
+	const cameraReport = await page.evaluate( async () => {
+
+		const g = window.__game;
+		const avatar = g.scene.getObjectByName( 'player-avatar' );
+		const head = avatar.getObjectByName( 'mixamorigHead' );
+		g.menuAction( 'camera:enabled' );
+		const screen = g.scene.getObjectByName( 'third-person-screen' );
+		const originalRender = g.renderer.render;
+		let fullHeadFrames = 0;
+		let insetTarget: any = null;
+		g.renderer.render = function ( scene, camera ) {
+
+			if ( camera.name === 'third-person-camera' ) {
+
+				insetTarget = this.getRenderTarget();
+
+				if ( head.scale.x < 0.9 ) throw new Error( 'Third-person camera must see the full head' );
+				if ( this.xr.enabled ) throw new Error( 'Inset camera must render without XR camera substitution' );
+				fullHeadFrames ++;
+
+			}
+			return originalRender.call( this, scene, camera );
+
+		};
+		const frames = async () => {
+
+			for ( let i = 0; i < 6; i ++ ) await new Promise<void>( ( resolve ) => requestAnimationFrame( () => resolve() ) );
+
+		};
+		await frames();
+		g.renderer.render = originalRender;
+		if ( ! screen.visible || ! fullHeadFrames ) throw new Error( 'Third-person inset is not rendering' );
+		const radar = document.getElementById( 'radar' )!;
+		const corner = g.camera.position.clone().set( screen.position.x, screen.position.y - screen.scale.y * 0.375, - 1 )
+			.applyMatrix4( g.camera.matrixWorld ).project( g.camera );
+		const insetBottom = ( 1 - corner.y ) * window.innerHeight / 2;
+		if ( ! radar.hidden && radar.getBoundingClientRect().top < insetBottom ) throw new Error( 'Desktop radar overlaps the third-person inset' );
+		if ( ! g.renderer.xr.enabled || g.renderer.getRenderTarget() !== null ) throw new Error( 'Main renderer state was not restored' );
+		if ( Math.abs( head.scale.x - 0.001 ) > 1e-6 ) throw new Error( 'First-person head visibility was not restored' );
+		const fixedPosition = g.sim.player.pos.clone();
+		g.openMenu( 'camera' );
+		g.menuAction( 'camera:edit' );
+		const before = JSON.parse( localStorage.getItem( 'flyvr.settings' ) ).camera;
+		g.desktop.keys.add( 'ArrowRight' ); g.desktop.keys.add( 'KeyW' );
+		g.advance( 20 );
+		g.desktop.keys.clear();
+		g.menuAction( 'camera:pin' );
+		const pinned = JSON.parse( localStorage.getItem( 'flyvr.settings' ) ).camera;
+		if ( pinned.yaw === before.yaw || pinned.distance >= before.distance ) throw new Error( 'Stick orbit and zoom did not change the camera' );
+		if ( g.sim.player.pos.distanceTo( fixedPosition ) > 1e-6 ) throw new Error( 'Camera editing moved the player' );
+		g.menuAction( 'camera:edit' );
+		g.desktop.keys.add( 'ArrowRight' ); g.advance( 10 ); g.desktop.keys.clear();
+		g.menuAction( 'camera:cancel' );
+		const cancelled = JSON.parse( localStorage.getItem( 'flyvr.settings' ) ).camera;
+		if ( cancelled.yaw !== pinned.yaw || cancelled.distance !== pinned.distance ) throw new Error( 'Camera cancel did not restore the pinned view' );
+		let disposed = false;
+		insetTarget.addEventListener( 'dispose', () => { disposed = true; } );
+		g.menuAction( 'camera:enabled' );
+		await frames();
+		if ( screen.visible || screen.material.map !== null || ! disposed ) throw new Error( 'Disabling the inset must release its render target' );
+		g.closeMenu();
+		return { fullHeadFrames, pinnedYaw: pinned.yaw, pinnedDistance: pinned.distance };
+
+	} );
+	console.log( 'Third-person inset, editing, pin/cancel and GPU cleanup passed.', cameraReport );
 	await upload( invalid );
 	assert.match( ( await status() )!, /Модель не загружена/ );
 	assert.equal( await page.evaluate( () => !! window.__game.scene.getObjectByName( 'player-avatar' ) ), true );
 	await page.reload( { waitUntil: 'load' } ); await ready();
 	assert.match( ( await status() )!, /Модель: humanoid.glb/ );
 	console.log( 'Fixture installed/restored' );
+	assert.equal( await page.$eval( '#third-person-settings input[data-camera=yaw]', ( input ) => Number( ( input as HTMLInputElement ).value ) ), cameraReport.pinnedYaw );
 	await upload( gltf );
 	assert.match( ( await status() )!, /Не найден.*body%20mesh.bin/ );
 	assert.equal( await page.evaluate( () => !! window.__game.scene.getObjectByName( 'player-avatar' ) ), true );
@@ -148,7 +215,7 @@ try {
 	await upload( replacementFile );
 	assert.equal( await status(), `Модель: ${path.basename( replacementFile )}` );
 	assert.ok( await page.evaluate( () => window.__avatarDisposals > 0 ) );
-	await page.evaluate( () => {
+	const palmReport = await page.evaluate( ( tilt ) => {
 
 		const g = window.__game;
 		g.manual = true;
@@ -156,13 +223,52 @@ try {
 		g.forceView = { yaw: 0.5, pitch: - 0.8 };
 		g.advance( 30 );
 		g.renderer.render( g.scene, g.camera );
-		g.scene.getObjectByName( 'player-avatar' ).traverse( ( node ) => {
+		const model = g.scene.getObjectByName( 'player-avatar' );
+		model.traverse( ( node ) => {
 
 			if ( node.isBone && ! Number.isFinite( node.matrixWorld.determinant() ) ) throw new Error( 'Invalid replacement model pose' );
 
 		} );
+		const report: { side: string; forwardDot: number; radialDot: number }[] = [];
+		for ( const [ index, name ] of [ 'handL', 'handR' ].entries() ) {
 
-	} );
+			const wrist = model.getObjectByName( name );
+			if ( ! wrist ) continue;
+			const joints: Record<string, any> = {};
+			wrist.traverse( ( bone ) => {
+
+				for ( const finger of [ 'middle', 'index', 'pinky' ] ) if ( bone.isBone && ! joints[ finger ] && bone.name.toLowerCase().includes( finger ) ) joints[ finger ] = bone;
+
+			} );
+			if ( ! joints.middle || ! joints.index || ! joints.pinky ) continue;
+			const world = ( bone ) => bone.getWorldPosition( bone.position.clone() );
+			const forward = world( joints.middle ).sub( world( wrist ) ).normalize();
+			const radial = world( joints.index ).sub( world( joints.pinky ) );
+			radial.addScaledVector( forward, - radial.dot( forward ) ).normalize();
+			const controller = g.hands[ index ].root.quaternion;
+			const expectedForward = forward.clone().set( 0, Math.sin( tilt ), - Math.cos( tilt ) ).applyQuaternion( controller );
+			const expectedRadial = radial.clone().set( 0, Math.cos( tilt ), Math.sin( tilt ) ).applyQuaternion( controller );
+			report.push( { side: name, forwardDot: forward.dot( expectedForward ), radialDot: radial.dot( expectedRadial ) } );
+
+		}
+		return report;
+
+	}, POSE.tilt );
+	assert.ok( palmReport.every( ( hand ) => hand.forwardDot > 0.999 && hand.radialDot > 0.999 ), JSON.stringify( palmReport ) );
+	if ( palmReport.length ) console.log( 'Real-model palm alignment passed.', palmReport );
+
+	if ( process.env.SHOTS ) {
+
+		await page.evaluate( async () => {
+
+			window.__game.menuAction( 'camera:enabled' );
+			for ( let i = 0; i < 6; i ++ ) await new Promise<void>( ( resolve ) => requestAnimationFrame( () => resolve() ) );
+
+		} );
+		await fs.mkdir( process.env.SHOTS, { recursive: true } );
+		await page.screenshot( { path: path.join( process.env.SHOTS, 'avatar-third-person.png' ) } );
+
+	}
 	await watchDisposal();
 	await page.evaluate( () => document.getElementById( 'avatar-reset' )!.click() );
 	await page.waitForFunction( () => ( document.getElementById( 'avatar-reset' ) as HTMLButtonElement ).disabled && ! ( document.getElementById( 'avatar-upload' ) as HTMLButtonElement ).disabled );

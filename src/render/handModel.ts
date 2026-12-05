@@ -1,17 +1,15 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { makeOdmHandle, makeGrappleGun, makeWebShooter, makeFlightGlow, type Gadget } from './gadgets.ts';
+import { POSE } from './handPose.ts';
 import type { Hand } from '../physics/input.ts';
+
+export { POSE } from './handPose.ts';
 
 // Руки-перчатки с гнущимися пальцами и экраном на запястье.
 // Модель — правая рука в своей системе H: тыльная сторона +Y, пальцы вдоль -Z, большой палец к -X.
 // Левая — зеркальная копия. Ориентацию берём из луча контроллера (target ray: -Z вперёд, +Y вверх),
 // положение — из grip (центр кулака). Все подгоночные константы — в POSE.
-
-export const POSE = {
-	tilt: - 0.32, // рад: кисть чуть опущена относительно луча
-	offset: new THREE.Vector3( 0.03, - 0.005, 0.035 ), // центр ладони от центра кулака (оси луча, правая рука)
-};
 
 const FINGERS = [
 	{ x: - 0.028, z: - 0.046, len: [ 0.044, 0.027, 0.022 ], r: 0.0092 }, // указательный

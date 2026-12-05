@@ -2,6 +2,7 @@ import { test, expect } from 'bun:test';
 import * as THREE from 'three';
 import { findHumanoidRig, LimbIK } from '../src/avatar/rig.ts';
 import { AvatarModel, type AvatarFrame } from '../src/avatar/model.ts';
+import { POSE } from '../src/render/handPose.ts';
 import { AvatarFiles, selectAvatarFiles } from '../src/avatar/files.ts';
 import { disposeModels } from '../src/avatar/resources.ts';
 import { loadAvatar, validateGlb } from '../src/avatar/load.ts';
@@ -89,7 +90,8 @@ test( 'Avatar: hands reach controllers; head follows pitch, yaw and roll; feet s
 	for ( const [ bone, sign ] of [ [ avatar.rig.leftHand, 1 ], [ avatar.rig.rightHand, - 1 ] ] as const ) {
 
 		const direction = new THREE.Vector3( sign, 0, 0 ).applyQuaternion( bone.getWorldQuaternion( new THREE.Quaternion() ) );
-		expect( direction.distanceTo( new THREE.Vector3( 0, 0, - 1 ) ) ).toBeLessThan( 1e-5 );
+		const expectedForward = new THREE.Vector3( 0, 0, - 1 ).applyAxisAngle( new THREE.Vector3( 1, 0, 0 ), POSE.tilt );
+		expect( direction.distanceTo( expectedForward ) ).toBeLessThan( 1e-5 );
 
 	}
 	const footY = position( avatar.rig.leftFoot ).y;
@@ -100,6 +102,50 @@ test( 'Avatar: hands reach controllers; head follows pitch, yaw and roll; feet s
 	expect( position( avatar.rig.leftFoot ).y ).toBeCloseTo( footY, 3 );
 	const expected = new THREE.Quaternion().setFromAxisAngle( THREE.Object3D.DEFAULT_UP, Math.PI ).premultiply( f.headRotation );
 	expect( avatar.rig.head.getWorldQuaternion( new THREE.Quaternion() ).angleTo( expected ) ).toBeLessThan( 1e-5 );
+	avatar.dispose();
+
+} );
+
+test( 'Avatar: nested palm joints determine wrist roll independently of bind-pose orientation', () => {
+
+	const model = makeHumanoid();
+	const rig = findHumanoidRig( model );
+	const references: { wrist: THREE.Bone; middle: THREE.Bone; index: THREE.Bone; pinky: THREE.Bone }[] = [];
+	for ( const wrist of [ rig.leftHand, rig.rightHand ] ) {
+
+		wrist.rotation.set( 0.3, - 0.5, 0.8 );
+		const palm = new THREE.Bone();
+		palm.name = 'palm.02';
+		wrist.add( palm );
+		const middle = new THREE.Bone(), index = new THREE.Bone(), pinky = new THREE.Bone();
+		middle.name = 'f_middle.01'; index.name = 'f_index.01'; pinky.name = 'f_pinky.01';
+		middle.position.set( 0, 0.08, 0 );
+		index.position.set( - 0.03, 0.075, 0 );
+		pinky.position.set( 0.03, 0.07, 0 );
+		palm.add( middle, index, pinky );
+		references.push( { wrist, middle, index, pinky } );
+
+	}
+	const avatar = new AvatarModel( model, 1.65 ), pose = frame();
+	const controller = new THREE.Quaternion().setFromEuler( new THREE.Euler( - 0.2, 0.6, - 0.4 ) );
+	for ( const hand of pose.hands ) hand.quaternion.copy( controller );
+	avatar.update( 1 / 72, pose );
+	const tilt = new THREE.Quaternion().setFromAxisAngle( new THREE.Vector3( 1, 0, 0 ), POSE.tilt );
+	const expectedForward = new THREE.Vector3( 0, 0, - 1 ).applyQuaternion( tilt ).applyQuaternion( controller );
+	const expectedRadial = new THREE.Vector3( 0, 1, 0 ).applyQuaternion( tilt ).applyQuaternion( controller );
+	for ( const { wrist, middle, index, pinky } of references ) {
+
+		const forward = position( middle ).sub( position( wrist ) ).normalize();
+		const radial = position( index ).sub( position( pinky ) );
+		radial.addScaledVector( forward, - radial.dot( forward ) ).normalize();
+		expect( forward.distanceTo( expectedForward ) ).toBeLessThan( 1e-5 );
+		expect( radial.distanceTo( expectedRadial ) ).toBeLessThan( 1e-5 );
+
+	}
+	avatar.setFirstPerson( false );
+	expect( avatar.rig.head.scale.x ).toBeCloseTo( 1 );
+	avatar.setFirstPerson( true );
+	expect( avatar.rig.head.scale.x ).toBeCloseTo( 0.001 );
 	avatar.dispose();
 
 } );
