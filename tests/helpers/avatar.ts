@@ -143,3 +143,14 @@ export async function meshoptHumanoidGlb( extension = 'EXT_meshopt_compression' 
 	return encodeGlb( json, packed );
 
 }
+
+export function humanoidGltf() {
+
+	const glb = humanoidGlb();
+	const jsonLength = new DataView( glb ).getUint32( 12, true );
+	const json = JSON.parse( new TextDecoder().decode( new Uint8Array( glb, 20, jsonLength ) ) );
+	const binary = new Uint8Array( glb, 28 + jsonLength );
+	json.buffers[ 0 ].uri = 'geometry/body%20mesh.bin';
+	return { json, binary };
+
+}

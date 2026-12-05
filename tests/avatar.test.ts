@@ -2,9 +2,10 @@ import { test, expect } from 'bun:test';
 import * as THREE from 'three';
 import { findHumanoidRig, LimbIK } from '../src/avatar/rig.ts';
 import { AvatarModel, type AvatarFrame } from '../src/avatar/model.ts';
+import { AvatarFiles, selectAvatarFiles } from '../src/avatar/files.ts';
 import { disposeModels } from '../src/avatar/resources.ts';
 import { loadAvatar, validateGlb } from '../src/avatar/load.ts';
-import { encodeGlb, humanoidGlb, makeHumanoid, meshoptHumanoidGlb } from './helpers/avatar.ts';
+import { encodeGlb, humanoidGlb, makeHumanoid, meshoptHumanoidGlb, humanoidGltf } from './helpers/avatar.ts';
 
 const position = ( node: THREE.Object3D ) => node.getWorldPosition( new THREE.Vector3() );
 function frame(): AvatarFrame {
@@ -30,7 +31,27 @@ test( 'Humanoid: Mixamo and Blender names, hierarchy and missing rig', () => {
 	rig.leftArm.scale.x = 1;
 	rig.hips.add( rig.leftHand );
 	expect( () => findHumanoidRig( model ) ).toThrow( 'иерархия' );
-	expect( () => findHumanoidRig( new THREE.Group() ) ).toThrow( 'hips' );
+	expect( () => findHumanoidRig( new THREE.Group() ) ).toThrow( 'head' );
+	disposeModels( model );
+
+} );
+
+test( 'Humanoid: infers the pelvis from metarig branches with a spine root', () => {
+
+	const model = makeHumanoid();
+	const rig = findHumanoidRig( model );
+	rig.hips.name = 'spine';
+	const chest = new THREE.Bone();
+	chest.name = 'spine.001';
+	rig.hips.add( chest );
+	chest.attach( rig.head );
+	chest.attach( rig.leftArm );
+	chest.attach( rig.rightArm );
+	expect( findHumanoidRig( model ).hips ).toBe( rig.hips );
+	rig.hips.name = 'arbitrary-root';
+	expect( findHumanoidRig( model ).hips ).toBe( rig.hips );
+	model.attach( rig.rightUpLeg );
+	expect( () => findHumanoidRig( model ) ).toThrow( 'тазовый' );
 	disposeModels( model );
 
 } );
@@ -159,6 +180,70 @@ test( 'GLB: imports and animates a humanoid above the previous geometry limits',
 		avatar.dispose();
 
 	}
+
+} );
+
+test( 'glTF: loads embedded data and local companion buffers, reports missing files', async () => {
+
+	const progressEvent = globalThis.ProgressEvent;
+	// Three's FileLoader emits browser progress events when it fetches external buffers.
+	globalThis.ProgressEvent ??= class extends Event {
+
+		readonly lengthComputable: boolean;
+		readonly loaded: number;
+		readonly total: number;
+
+		constructor( type: string, init: ProgressEventInit = {} ) {
+
+			super( type );
+			this.lengthComputable = init.lengthComputable ?? false;
+			this.loaded = init.loaded ?? 0;
+			this.total = init.total ?? 0;
+
+		}
+
+	};
+	try {
+
+		const { json, binary } = humanoidGltf();
+		const blob = new Blob( [ JSON.stringify( json ) ], { type: 'model/gltf+json' } );
+		const resources = [ { path: 'kit/geometry/body mesh.bin', blob: new Blob( [ binary ] ) } ];
+		const avatar = await loadAvatar( blob, 1.65, { resources, path: 'kit/character.gltf' } );
+		avatar.update( 1 / 72, frame() );
+		expect( position( avatar.rig.leftHand ).distanceTo( frame().hands[ 0 ].position ) ).toBeLessThan( 0.001 );
+		avatar.dispose();
+		await expect( loadAvatar( blob, 1.65 ) ).rejects.toThrow( 'body%20mesh.bin' );
+
+		json.buffers[ 0 ].uri = 'data:application/octet-stream;base64,' + Buffer.from( binary ).toString( 'base64' );
+		const embedded = await loadAvatar( new Blob( [ JSON.stringify( json ) ] ), 1.65 );
+		embedded.dispose();
+
+	} finally {
+
+		globalThis.ProgressEvent = progressEvent;
+
+	}
+
+} );
+
+test( 'glTF files: preserves folder paths, resolves escaped filenames and rejects ambiguous selections', () => {
+
+	const model = new File( [ '{}' ], 'character.gltf' );
+	const buffer = new File( [ 'data' ], 'body mesh.bin' );
+	expect( selectAvatarFiles( [ buffer, model ] ).name ).toBe( model.name );
+	expect( selectAvatarFiles( [ model, buffer ] ).resources?.[ 0 ].blob ).toBe( buffer );
+	expect( () => selectAvatarFiles( [ model, new File( [ '' ], 'second.glb' ) ] ) ).toThrow( 'одну' );
+	const files = new AvatarFiles( [
+		{ path: 'kit/a/albedo +#.png', blob: buffer },
+		{ path: 'kit/b/albedo +#.png', blob: model },
+	], 'kit/character.gltf' );
+	expect( files.find( './a/albedo%20+%23.png' ) ).toBe( buffer );
+	expect( () => files.find( 'textures/albedo%20+%23.png' ) ).toThrow( 'однозначный' );
+	expect( () => files.find( 'https://example.com/albedo.png' ) ).toThrow( 'локальные' );
+	files.dispose();
+	const flat = new AvatarFiles( [ { path: buffer.name, blob: buffer } ], model.name );
+	expect( flat.find( 'geometry/body%20mesh.bin' ) ).toBe( buffer );
+	flat.dispose();
 
 } );
 

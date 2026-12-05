@@ -19,7 +19,7 @@ The interface is in Russian for now.
 
 ## Custom player models
 
-Upload a rigged `.glb` in **Герой → Модель персонажа** on the start page. Humanoid Mixamo/Blender skeletons follow your hands, head, walking and jumps in VR and on PC. The model stays in this browser. [Model requirements and usage](docs/avatars.md).
+Upload a rigged `.glb` or `.gltf` in **Герой → Модель персонажа** on the start page. Humanoid Mixamo/Blender skeletons follow your hands, head, walking and jumps in VR and on PC. The model stays in this browser. [Model requirements and usage](docs/avatars.md).
 
 ## Vehicles
 

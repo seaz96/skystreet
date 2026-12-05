@@ -27,6 +27,27 @@ function boneName( name: string ) {
 
 }
 
+function descendant( child: THREE.Object3D, parent: THREE.Object3D ) {
+
+	for ( let node = child.parent; node; node = node.parent ) if ( node === parent ) return true;
+	return false;
+
+}
+
+function inferHips( rig: Omit<HumanoidRig, 'hips'> ) {
+
+	// Blender metarigs can call the pelvis 'spine'. Use the deepest shared bone,
+	// so a chest or scene root cannot accidentally be selected by name.
+	const branches = [ rig.rightUpLeg, rig.leftArm, rig.rightArm, rig.head ];
+	for ( let node = rig.leftUpLeg.parent; node; node = node.parent ) {
+
+		if ( node instanceof THREE.Bone && branches.every( ( bone ) => descendant( bone, node ) ) ) return node;
+
+	}
+	throw new Error( 'Не найден тазовый узел: голова, руки и ноги должны иметь общую корневую кость.' );
+
+}
+
 export function findHumanoidRig( scene: THREE.Object3D ): HumanoidRig {
 
 	const candidates = new Map<keyof HumanoidRig, Set<THREE.Bone>>();
@@ -54,10 +75,12 @@ export function findHumanoidRig( scene: THREE.Object3D ): HumanoidRig {
 	for ( const joint of jointNames ) {
 
 		const matches = candidates.get( joint );
+		if ( joint === 'hips' && ! matches ) continue;
 		if ( matches?.size !== 1 ) throw new Error( `Не найдена однозначная кость ${joint}. Нужен гуманоидный скелет Mixamo или Blender (см. инструкцию).` );
 		rig[ joint ] = matches.values().next().value!;
 
 	}
+	rig.hips ??= inferHips( rig );
 	const checked = new Set<THREE.Object3D>();
 	for ( const bone of Object.values( rig ) ) for ( let node: THREE.Object3D | null = bone; node && ! checked.has( node ); node = node.parent ) {
 
@@ -70,12 +93,6 @@ export function findHumanoidRig( scene: THREE.Object3D ): HumanoidRig {
 		}
 
 	}
-	const descendant = ( child: THREE.Object3D, parent: THREE.Object3D ) => {
-
-		for ( let p = child.parent; p; p = p.parent ) if ( p === parent ) return true;
-		return false;
-
-	};
 	for ( const side of [ 'left', 'right' ] as const ) {
 
 		for ( const chain of [ [ rig[ `${side}Arm` ], rig[ `${side}ForeArm` ], rig[ `${side}Hand` ] ],

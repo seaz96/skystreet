@@ -5,13 +5,26 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchBrowser } from './browser.ts';
-import { humanoidGlb } from '../tests/helpers/avatar.ts';
+import { PNG } from 'pngjs';
+import { humanoidGlb, humanoidGltf } from '../tests/helpers/avatar.ts';
 
 declare const window: Window & { __game: any; __avatarDisposals: number };
 const dir = await fs.mkdtemp( path.join( os.tmpdir(), 'skystreet-avatar-' ) );
 const fixture = path.join( dir, 'humanoid.glb' );
 const replacement = path.join( dir, 'replacement.glb' );
 const invalid = path.join( dir, 'invalid.glb' );
+const gltf = path.join( dir, 'character.gltf' );
+const buffer = path.join( dir, 'body mesh.bin' );
+const texture = path.join( dir, 'albedo +#.png' );
+const { json, binary } = humanoidGltf();
+json.images = [ { uri: 'textures/albedo%20+%23.png' } ];
+json.textures = [ { source: 0 } ];
+json.materials[ 0 ].pbrMetallicRoughness.baseColorTexture = { index: 0 };
+await fs.writeFile( gltf, JSON.stringify( json ) );
+await fs.writeFile( buffer, binary );
+const png = new PNG( { width: 2, height: 2 } );
+png.data.fill( 255 );
+await fs.writeFile( texture, PNG.sync.write( png ) );
 await fs.writeFile( fixture, new Uint8Array( humanoidGlb() ) );
 await fs.copyFile( fixture, replacement );
 await fs.writeFile( invalid, 'invalid GLB' );
@@ -33,9 +46,9 @@ try {
 
 	};
 	const status = () => page.$eval( '#avatar-status', ( el ) => el.textContent );
-	const upload = async ( file: string ) => {
+	const upload = async ( ...files: string[] ) => {
 
-		await ( await page.$( 'input#avatar-file' ) )!.uploadFile( file );
+		await ( await page.$( 'input#avatar-file' ) )!.uploadFile( ...files );
 		await page.waitForFunction( () => ! ( document.getElementById( 'avatar-upload' ) as HTMLButtonElement ).disabled );
 
 	};
@@ -71,6 +84,55 @@ try {
 	await page.reload( { waitUntil: 'load' } ); await ready();
 	assert.match( ( await status() )!, /Модель: humanoid.glb/ );
 	console.log( 'Fixture installed/restored' );
+	await upload( gltf );
+	assert.match( ( await status() )!, /Не найден.*body%20mesh.bin/ );
+	assert.equal( await page.evaluate( () => !! window.__game.scene.getObjectByName( 'player-avatar' ) ), true );
+	await upload( texture, gltf, buffer );
+	assert.equal( await status(), 'Модель: character.gltf' );
+	await page.reload( { waitUntil: 'load' } );
+	await ready();
+	assert.equal( await status(), 'Модель: character.gltf' );
+	const textureLoaded = await page.evaluate( () => {
+
+		let found = false;
+		window.__game.scene.getObjectByName( 'player-avatar' ).traverse( ( node ) => {
+
+			if ( node.isMesh && node.material.map?.image?.width === 2 ) found = true;
+
+		} );
+		return found;
+
+	} );
+	assert.ok( textureLoaded, 'External glTF texture survives reload' );
+	// Folder selection preserves full paths even when filenames occur in several directories.
+	const folderFiles = await Promise.all( [
+		[ gltf, 'kit/character.gltf' ],
+		[ buffer, 'kit/geometry/body mesh.bin' ],
+		[ texture, 'kit/textures/albedo +#.png' ],
+		[ texture, 'kit/other/albedo +#.png' ],
+	].map( async ( [ file, relativePath ] ) => ( {
+		name: path.basename( file ), relativePath, bytes: Array.from( await fs.readFile( file ) ),
+	} ) ) );
+	await page.evaluate( ( files ) => {
+
+		const transfer = new DataTransfer();
+		for ( const { name, relativePath, bytes } of files ) {
+
+			const file = new File( [ new Uint8Array( bytes ) ], name );
+			Object.defineProperty( file, 'webkitRelativePath', { value: relativePath } );
+			transfer.items.add( file );
+
+		}
+		const input = document.getElementById( 'avatar-folder' ) as HTMLInputElement;
+		input.files = transfer.files;
+		input.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+
+	}, folderFiles );
+	await page.waitForFunction( () => ! ( document.getElementById( 'avatar-upload' ) as HTMLButtonElement ).disabled );
+	assert.equal( await status(), 'Модель: character.gltf' );
+	await page.reload( { waitUntil: 'load' } );
+	await ready();
+	assert.equal( await status(), 'Модель: character.gltf' );
 	const watchDisposal = () => page.evaluate( () => {
 
 		window.__avatarDisposals = 0;
@@ -108,7 +170,7 @@ try {
 	await page.reload( { waitUntil: 'load' } ); await ready();
 	assert.match( ( await status() )!, /Стандартные руки/ );
 	assert.deepEqual( errors, [] );
-	console.log( 'GLB upload, IK, invalid-file fallback, persistence, replacement and disposal passed.', pose );
+	console.log( 'GLB/glTF upload, external buffers/textures, folders, IK, persistence, replacement and disposal passed.', pose );
 
 } finally {
 

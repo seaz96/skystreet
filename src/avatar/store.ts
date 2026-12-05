@@ -1,4 +1,6 @@
-export interface SavedAvatar { name: string; blob: Blob }
+import type { AvatarSource } from './files.ts';
+
+export type SavedAvatar = AvatarSource;
 
 const DATABASE = 'skystreet-avatar';
 const STORE = 'avatar';

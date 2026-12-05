@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { selectAvatarFiles } from './files.ts';
 import { loadAvatar } from './load.ts';
 import type { AvatarFrame, AvatarModel } from './model.ts';
 import { deleteAvatar, readAvatar, saveAvatar, type SavedAvatar } from './store.ts';
@@ -8,6 +9,8 @@ export class AvatarController {
 	private current: AvatarModel | null = null;
 	private file = document.getElementById( 'avatar-file' ) as HTMLInputElement;
 	private upload = document.getElementById( 'avatar-upload' ) as HTMLButtonElement;
+	private folder = document.getElementById( 'avatar-folder' ) as HTMLInputElement;
+	private uploadFolder = document.getElementById( 'avatar-upload-folder' ) as HTMLButtonElement;
 	private reset = document.getElementById( 'avatar-reset' ) as HTMLButtonElement;
 	private status = document.getElementById( 'avatar-status' )!;
 	private busy = false;
@@ -15,11 +18,25 @@ export class AvatarController {
 	constructor( private scene: THREE.Scene, private eyeHeight: number ) {
 
 		this.upload.addEventListener( 'click', () => this.file.click() );
-		this.file.addEventListener( 'change', () => {
+		this.uploadFolder.addEventListener( 'click', () => this.folder.click() );
+		for ( const input of [ this.file, this.folder ] ) input.addEventListener( 'change', () => {
 
-			const file = this.file.files?.[ 0 ];
-			this.file.value = '';
-			if ( file ) void this.run( () => this.install( { name: file.name, blob: file }, true ) );
+			const files = Array.from( input.files || [] );
+			input.value = '';
+			if ( ! files.length ) return;
+			void this.run( async () => {
+
+				try {
+
+					await this.install( selectAvatarFiles( files ), true );
+
+				} catch ( error ) {
+
+					this.status.textContent = `Модель не загружена: ${error instanceof Error ? error.message : String( error )}`;
+
+				}
+
+			} );
 
 		} );
 		this.reset.addEventListener( 'click', () => void this.run( () => this.remove() ) );
@@ -36,6 +53,8 @@ export class AvatarController {
 		this.busy = busy;
 		this.file.disabled = busy;
 		this.upload.disabled = busy;
+		this.folder.disabled = busy;
+		this.uploadFolder.disabled = busy;
 		this.reset.disabled = busy || ! this.current;
 
 	}
@@ -73,13 +92,15 @@ export class AvatarController {
 
 	}
 
-	private async install( { name, blob }: SavedAvatar, persist: boolean ) {
+	private async install( source: SavedAvatar, persist: boolean ) {
+
+		const { name, blob, resources, path } = source;
 
 		this.status.textContent = 'Загрузка модели…';
 		let next: AvatarModel;
 		try {
 
-			next = await loadAvatar( blob, this.eyeHeight );
+			next = await loadAvatar( blob, this.eyeHeight, { resources, path } );
 
 		} catch ( error ) {
 
@@ -97,7 +118,11 @@ export class AvatarController {
 
 			try {
 
-				await saveAvatar( { name, blob: new Blob( [ blob ], { type: 'model/gltf-binary' } ) } );
+				const copy = ( value: Blob ) => new Blob( [ value ], { type: value.type } );
+				await saveAvatar( {
+					name, path, blob: copy( blob ),
+					resources: resources?.map( ( resource ) => ( { path: resource.path, blob: copy( resource.blob ) } ) ),
+				} );
 
 			} catch {
 
