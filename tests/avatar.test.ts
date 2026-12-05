@@ -106,7 +106,7 @@ test( 'Avatar: walking, jump, descent, seating, hidden and disconnected hands re
 
 } );
 
-test( 'GLB: loads actual binary skin, rejects external resources, invalid data and excessive complexity', async () => {
+test( 'GLB: loads actual binary skin, rejects external resources, and invalid data', async () => {
 
 	const avatar = await loadAvatar( new Blob( [ humanoidGlb() ] ), 1.65 );
 	avatar.update( 1 / 72, frame() );
@@ -115,16 +115,29 @@ test( 'GLB: loads actual binary skin, rejects external resources, invalid data a
 	expect( () => validateGlb( new ArrayBuffer( 4 ) ) ).toThrow( 'GLB' );
 	expect( () => validateGlb( encodeGlb( { buffers: [ { uri: 'https://example.com/model.bin' } ] } ) ) ).toThrow( 'Внешние' );
 	expect( () => validateGlb( encodeGlb( { images: [ { uri: '../texture.png' } ] } ) ) ).toThrow( 'Внешние' );
-	expect( () => validateGlb( encodeGlb( { accessors: [ { count: 1e8 } ], meshes: [ { primitives: [ { attributes: { POSITION: 0 } } ] } ] } ) ) ).toThrow( 'тяжёлая' );
-	const repeatedMesh = {
-		nodes: Array.from( { length: 65 }, () => ( { mesh: 0 } ) ),
-		meshes: [ { primitives: [ { attributes: { POSITION: 0 } } ] } ],
-		accessors: [ { count: 3 } ],
-	};
-	expect( () => validateGlb( encodeGlb( repeatedMesh ) ) ).toThrow( 'тяжёлая' );
 	expect( () => validateGlb( encodeGlb( [] ) ) ).toThrow( 'метаданные' );
 	const broken = humanoidGlb(); new DataView( broken ).setUint32( 12, 0xffffffff, true );
 	expect( () => validateGlb( broken ) ).toThrow( 'заголовок' );
+
+} );
+
+test( 'GLB: imports and animates a humanoid above the previous geometry limits', async () => {
+
+	const avatar = await loadAvatar( new Blob( [ humanoidGlb( 55 ) ] ), 1.65 );
+	try {
+
+		const skin = avatar.model.getObjectByProperty( 'isSkinnedMesh', true ) as THREE.SkinnedMesh;
+		expect( skin.geometry.getAttribute( 'position' ).count ).toBeGreaterThan( 250_000 );
+		expect( skin.geometry.index!.count / 3 ).toBeGreaterThan( 150_000 );
+		const pose = frame();
+		avatar.update( 1 / 72, pose );
+		expect( position( avatar.rig.leftHand ).distanceTo( pose.hands[ 0 ].position ) ).toBeLessThan( 0.001 );
+
+	} finally {
+
+		avatar.dispose();
+
+	}
 
 } );
 

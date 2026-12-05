@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // A self-contained, original low-poly humanoid. No downloaded or licensed assets.
-export function makeHumanoid() {
+export function makeHumanoid( subdivisions = 1 ) {
 
 	const model = new THREE.Group(), bones: THREE.Bone[] = [];
 	const bone = ( name: string, parent: THREE.Object3D, x: number, y: number, z = 0 ) => {
@@ -32,7 +32,7 @@ export function makeHumanoid() {
 		else if ( /Hand/.test( b.name ) ) { size = [ 0.12, 0.07, 0.09 ]; offset = [ b.name.includes( 'Left' ) ? 0.04 : - 0.04, 0, 0 ]; }
 		else if ( /Foot/.test( b.name ) ) { size = [ 0.12, 0.12, 0.25 ]; offset = [ 0, 0, 0.05 ]; }
 		else { size = [ 0.13, 0.39, 0.13 ]; offset = [ 0, - 0.2, 0 ]; }
-		const geo = new THREE.BoxGeometry( ...size as [ number, number, number ] );
+		const geo = new THREE.BoxGeometry( size[ 0 ], size[ 1 ], size[ 2 ], subdivisions, subdivisions, subdivisions );
 		geo.translate( offset[ 0 ], offset[ 1 ], offset[ 2 ] ).applyMatrix4( b.matrixWorld );
 		const count = geo.attributes.position.count;
 		const joints = new Uint16Array( count * 4 ), weights = new Float32Array( count * 4 );
@@ -68,9 +68,9 @@ export function encodeGlb( json: unknown, binary = new Uint8Array() ) {
 
 }
 
-export function humanoidGlb() {
+export function humanoidGlb( subdivisions = 1 ) {
 
-	const model = makeHumanoid(), mesh = model.children.find( ( n ) => n instanceof THREE.SkinnedMesh ) as THREE.SkinnedMesh;
+	const model = makeHumanoid( subdivisions ), mesh = model.children.find( ( n ) => n instanceof THREE.SkinnedMesh ) as THREE.SkinnedMesh;
 	const bones = mesh.skeleton.bones;
 	const chunks: Uint8Array[] = [], views: object[] = [], accessors: object[] = [];
 	let length = 0;
@@ -94,7 +94,7 @@ export function humanoidGlb() {
 
 	}
 	const index = mesh.geometry.index!;
-	const indices = attribute( index.array, 5123, 'SCALAR', index.count );
+	const indices = attribute( index.array, index.array instanceof Uint32Array ? 5125 : 5123, 'SCALAR', index.count );
 	const inverse = new Float32Array( bones.length * 16 );
 	mesh.skeleton.boneInverses.forEach( ( matrix, i ) => inverse.set( matrix.elements, i * 16 ) );
 	const inverseBindMatrices = attribute( inverse, 5126, 'MAT4', bones.length );
