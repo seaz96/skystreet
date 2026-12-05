@@ -17,6 +17,10 @@ const ALIASES = {
 } as const;
 export type HumanoidRig = Record<keyof typeof ALIASES, THREE.Bone>;
 
+const jointNames = Object.keys( ALIASES ) as ( keyof HumanoidRig )[];
+const jointByAlias = new Map<string, keyof HumanoidRig>();
+for ( const joint of jointNames ) for ( const alias of ALIASES[ joint ] ) jointByAlias.set( alias, joint );
+
 function boneName( name: string ) {
 
 	return name.toLowerCase().replace( /^mixamorig\d*[:_]?/, '' ).replace( /[^a-z0-9]/g, '' );
@@ -25,19 +29,33 @@ function boneName( name: string ) {
 
 export function findHumanoidRig( scene: THREE.Object3D ): HumanoidRig {
 
-	// Only bones used by a visible skin qualify; unrelated helper skeletons do not.
-	const bones = new Set<THREE.Bone>();
+	const candidates = new Map<keyof HumanoidRig, Set<THREE.Bone>>();
+	const skeletons = new Set<THREE.Skeleton>();
 	scene.traverse( ( node ) => {
 
-		if ( node instanceof THREE.SkinnedMesh ) for ( const bone of node.skeleton.bones ) bones.add( bone );
+		if ( node instanceof THREE.SkinnedMesh ) skeletons.add( node.skeleton );
 
 	} );
-	const rig = {} as HumanoidRig;
-	for ( const key of Object.keys( ALIASES ) as ( keyof HumanoidRig )[] ) {
+	for ( const skeleton of skeletons ) for ( const bone of skeleton.bones ) {
 
-		const matches = [ ...bones ].filter( ( bone ) => ( ALIASES[ key ] as readonly string[] ).includes( boneName( bone.name ) ) );
-		if ( matches.length !== 1 ) throw new Error( `Не найдена однозначная кость ${key}. Нужен гуманоидный скелет Mixamo или Blender (см. инструкцию).` );
-		rig[ key ] = matches[ 0 ];
+		const joint = jointByAlias.get( boneName( bone.name ) );
+		if ( ! joint ) continue;
+		let matches = candidates.get( joint );
+		if ( ! matches ) {
+
+			matches = new Set();
+			candidates.set( joint, matches );
+
+		}
+		matches.add( bone );
+
+	}
+	const rig = {} as HumanoidRig;
+	for ( const joint of jointNames ) {
+
+		const matches = candidates.get( joint );
+		if ( matches?.size !== 1 ) throw new Error( `Не найдена однозначная кость ${joint}. Нужен гуманоидный скелет Mixamo или Blender (см. инструкцию).` );
+		rig[ joint ] = matches.values().next().value!;
 
 	}
 	const checked = new Set<THREE.Object3D>();
@@ -89,6 +107,7 @@ export class LimbIK {
 	private joint = new THREE.Vector3();
 	private from = new THREE.Vector3();
 	private to = new THREE.Vector3();
+	private rotationMatrix = new THREE.Matrix4();
 	private rotation = new THREE.Quaternion();
 	private parentRotation = new THREE.Quaternion();
 	private worldRotation = new THREE.Quaternion();
@@ -99,39 +118,45 @@ export class LimbIK {
 
 		if ( from.lengthSq() < 1e-10 || to.lengthSq() < 1e-10 ) return;
 		this.rotation.setFromUnitVectors( from.normalize(), to.normalize() );
-		bone.getWorldQuaternion( this.worldRotation );
-		bone.parent!.getWorldQuaternion( this.parentRotation ).invert();
+		this.worldRotation.setFromRotationMatrix( this.rotationMatrix.extractRotation( bone.matrixWorld ) );
+		this.parentRotation.setFromRotationMatrix( this.rotationMatrix.extractRotation( bone.parent!.matrixWorld ) ).invert();
 		bone.quaternion.copy( this.parentRotation ).multiply( this.rotation ).multiply( this.worldRotation );
-		bone.updateWorldMatrix( false, true );
 
 	}
 
 	solve( target: THREE.Vector3, pole: THREE.Vector3 ) {
 
-		this.upper.getWorldPosition( this.start );
-		this.lower.getWorldPosition( this.middle );
-		this.tip.getWorldPosition( this.end );
-		const a = this.start.distanceTo( this.middle ), b = this.middle.distanceTo( this.end );
-		if ( Math.min( a, b ) < 1e-5 ) return;
+		this.tip.updateWorldMatrix( true, false );
+		this.start.setFromMatrixPosition( this.upper.matrixWorld );
+		this.middle.setFromMatrixPosition( this.lower.matrixWorld );
+		this.end.setFromMatrixPosition( this.tip.matrixWorld );
+		const upperLength = this.start.distanceTo( this.middle );
+		const lowerLength = this.middle.distanceTo( this.end );
+		if ( Math.min( upperLength, lowerLength ) < 1e-5 ) return;
 		this.direction.subVectors( target, this.start );
 		const distance = this.direction.length();
 		if ( distance < 1e-6 ) this.direction.set( 0, - 1, 0 );
 		else this.direction.divideScalar( distance );
-		const reach = THREE.MathUtils.clamp( distance, Math.abs( a - b ) + 1e-6, a + b - 1e-6 );
-		const along = ( a * a - b * b + reach * reach ) / ( 2 * reach );
+		const minReach = Math.abs( upperLength - lowerLength ) + 1e-6;
+		const maxReach = upperLength + lowerLength - 1e-6;
+		const reach = THREE.MathUtils.clamp( distance, minReach, maxReach );
+		// Project the elbow or knee onto the target axis using the law of cosines.
+		const along = ( upperLength ** 2 - lowerLength ** 2 + reach ** 2 ) / ( 2 * reach );
 		this.bend.copy( pole ).addScaledVector( this.direction, - pole.dot( this.direction ) );
 		if ( this.bend.lengthSq() < 1e-8 ) {
 
-			this.bend.set( Math.abs( this.direction.x ) < 0.9 ? 1 : 0, Math.abs( this.direction.x ) < 0.9 ? 0 : 1, 0 );
+			if ( Math.abs( this.direction.x ) < 0.9 ) this.bend.set( 1, 0, 0 );
+			else this.bend.set( 0, 1, 0 );
 			this.bend.addScaledVector( this.direction, - this.bend.dot( this.direction ) );
 
 		}
 		this.bend.normalize();
 		this.joint.copy( this.start ).addScaledVector( this.direction, along )
-			.addScaledVector( this.bend, Math.sqrt( Math.max( 0, a * a - along * along ) ) );
+			.addScaledVector( this.bend, Math.sqrt( Math.max( 0, upperLength ** 2 - along ** 2 ) ) );
 		this.aim( this.upper, this.from.subVectors( this.middle, this.start ), this.to.subVectors( this.joint, this.start ) );
-		this.lower.getWorldPosition( this.middle );
-		this.tip.getWorldPosition( this.end );
+		this.tip.updateWorldMatrix( true, false );
+		this.middle.setFromMatrixPosition( this.lower.matrixWorld );
+		this.end.setFromMatrixPosition( this.tip.matrixWorld );
 		this.joint.copy( this.start ).addScaledVector( this.direction, reach );
 		this.aim( this.lower, this.from.subVectors( this.end, this.middle ), this.to.subVectors( this.joint, this.middle ) );
 

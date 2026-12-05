@@ -1,30 +1,38 @@
 export interface SavedAvatar { name: string; blob: Blob }
 
-// Separate database: do not upgrade or block existing maps/mod stores.
-async function transact( mode: IDBTransactionMode, value?: SavedAvatar | null ): Promise<SavedAvatar | undefined> {
+const DATABASE = 'skystreet-avatar';
+const STORE = 'avatar';
+const CURRENT = 'current';
+
+async function transact<T>( mode: IDBTransactionMode, action: ( store: IDBObjectStore ) => IDBRequest<T> ): Promise<T> {
 
 	const db = await new Promise<IDBDatabase>( ( resolve, reject ) => {
 
-		const request = indexedDB.open( 'skystreet-avatar', 1 );
-		request.onupgradeneeded = () => request.result.createObjectStore( 'avatar' );
+		const request = indexedDB.open( DATABASE, 1 );
+		request.onupgradeneeded = () => request.result.createObjectStore( STORE );
 		request.onsuccess = () => resolve( request.result );
 		request.onerror = () => reject( request.error );
 
 	} );
 	try {
 
-		return await new Promise<SavedAvatar | undefined>( ( resolve, reject ) => {
+		return await new Promise<T>( ( resolve, reject ) => {
 
-			const tx = db.transaction( 'avatar', mode ), store = tx.objectStore( 'avatar' );
-			const request = value === undefined ? store.get( 'current' ) : value === null ? store.delete( 'current' ) : store.put( value, 'current' );
-			tx.oncomplete = () => resolve( value === undefined ? request.result : undefined );
-			tx.onerror = tx.onabort = () => reject( tx.error || new Error( 'Не удалось сохранить модель.' ) );
+			const tx = db.transaction( STORE, mode );
+			const request = action( tx.objectStore( STORE ) );
+			tx.oncomplete = () => resolve( request.result );
+			tx.onabort = () => reject( tx.error || new Error( 'Операция с хранилищем модели прервана.' ) );
 
 		} );
 
-	} finally { db.close(); }
+	} finally {
+
+		db.close();
+
+	}
 
 }
 
-export const readAvatar = () => transact( 'readonly' );
-export const saveAvatar = ( value: SavedAvatar | null ) => transact( 'readwrite', value );
+export const readAvatar = () => transact<SavedAvatar | undefined>( 'readonly', ( store ) => store.get( CURRENT ) );
+export const saveAvatar = ( value: SavedAvatar ) => transact( 'readwrite', ( store ) => store.put( value, CURRENT ) );
+export const deleteAvatar = () => transact( 'readwrite', ( store ) => store.delete( CURRENT ) );

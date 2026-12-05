@@ -9,8 +9,11 @@ import { humanoidGlb } from '../tests/helpers/avatar.ts';
 
 declare const window: Window & { __game: any; __avatarDisposals: number };
 const dir = await fs.mkdtemp( path.join( os.tmpdir(), 'skystreet-avatar-' ) );
-const fixture = path.join( dir, 'humanoid.glb' ), invalid = path.join( dir, 'invalid.glb' );
+const fixture = path.join( dir, 'humanoid.glb' );
+const replacement = path.join( dir, 'replacement.glb' );
+const invalid = path.join( dir, 'invalid.glb' );
 await fs.writeFile( fixture, new Uint8Array( humanoidGlb() ) );
+await fs.copyFile( fixture, replacement );
 await fs.writeFile( invalid, 'invalid GLB' );
 const browser = await launchBrowser();
 try {
@@ -68,25 +71,7 @@ try {
 	await page.reload( { waitUntil: 'load' } ); await ready();
 	assert.match( ( await status() )!, /Модель: humanoid.glb/ );
 	console.log( 'Fixture installed/restored' );
-	if ( process.argv[ 3 ] ) {
-
-		await upload( path.resolve( process.argv[ 3 ] ) );
-		assert.match( ( await status() )!, /^Модель:/ );
-		await page.evaluate( () => {
-
-			const g = window.__game; g.manual = true; g.setPlaying( true );
-			g.forceView = { yaw: 0.5, pitch: - 0.8 }; g.advance( 30 );
-			g.renderer.render( g.scene, g.camera );
-			g.scene.getObjectByName( 'player-avatar' ).traverse( ( node ) => {
-
-				if ( node.isBone && ! Number.isFinite( node.matrixWorld.determinant() ) ) throw new Error( 'Invalid real model pose' );
-
-			} );
-
-		} );
-
-	}
-	await page.evaluate( () => {
+	const watchDisposal = () => page.evaluate( () => {
 
 		window.__avatarDisposals = 0;
 		window.__game.scene.getObjectByName( 'player-avatar' ).traverse( ( node ) => {
@@ -96,6 +81,27 @@ try {
 		} );
 
 	} );
+	const replacementFile = process.argv[ 3 ] ? path.resolve( process.argv[ 3 ] ) : replacement;
+	await watchDisposal();
+	await upload( replacementFile );
+	assert.equal( await status(), `Модель: ${path.basename( replacementFile )}` );
+	assert.ok( await page.evaluate( () => window.__avatarDisposals > 0 ) );
+	await page.evaluate( () => {
+
+		const g = window.__game;
+		g.manual = true;
+		g.setPlaying( true );
+		g.forceView = { yaw: 0.5, pitch: - 0.8 };
+		g.advance( 30 );
+		g.renderer.render( g.scene, g.camera );
+		g.scene.getObjectByName( 'player-avatar' ).traverse( ( node ) => {
+
+			if ( node.isBone && ! Number.isFinite( node.matrixWorld.determinant() ) ) throw new Error( 'Invalid replacement model pose' );
+
+		} );
+
+	} );
+	await watchDisposal();
 	await page.evaluate( () => document.getElementById( 'avatar-reset' )!.click() );
 	await page.waitForFunction( () => ( document.getElementById( 'avatar-reset' ) as HTMLButtonElement ).disabled && ! ( document.getElementById( 'avatar-upload' ) as HTMLButtonElement ).disabled );
 	assert.ok( await page.evaluate( () => window.__avatarDisposals > 0 ) );

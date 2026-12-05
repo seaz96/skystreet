@@ -241,7 +241,8 @@ const hands = [ new HandModel( 0 ), new HandModel( 1 ) ];
 for ( const h of hands ) scene.add( h.root );
 const avatar = new AvatarController( scene, CFG.feetBelowCenter + CFG.eyeAboveCenter );
 const avatarFrame: AvatarFrame = {
-	head: makeInput().head, headQuaternion: new THREE.Quaternion(), hands: hands.map( ( h ) => h.root ), velocity: new THREE.Vector3(),
+	headPosition: new THREE.Vector3(), headRotation: new THREE.Quaternion(), headYaw: 0,
+	hands: [ hands[ 0 ].root, hands[ 1 ].root ], velocity: new THREE.Vector3(),
 	feetY: 0, grounded: false, seated: false, visible: false,
 };
 const wrist = new WristPanel();
@@ -2281,9 +2282,15 @@ function updateCables() {
 function updateHands( dt: number ) {
 
 	const vr = renderer.xr.isPresenting;
+	const hasAvatar = avatar.active;
+	if ( ! vr || hasAvatar ) {
+
+		camera.getWorldPosition( avatarFrame.headPosition );
+		camera.getWorldQuaternion( avatarFrame.headRotation );
+
+	}
 	// Desktop hand positions were sampled before the physics step; follow its displacement.
-	camera.getWorldPosition( _v );
-	_v.sub( input.head.pos );
+	if ( ! vr ) _v.subVectors( avatarFrame.headPosition, input.head.pos );
 	for ( let s = 0; s < 2; s ++ ) {
 
 		const h = hands[ s ];
@@ -2301,26 +2308,23 @@ function updateHands( dt: number ) {
 			h.root.visible = playing && ! menu.open;
 			if ( ! h.root.visible ) continue;
 			h.root.position.copy( hi.pos ).add( _v );
-			camera.getWorldQuaternion( h.root.quaternion );
+			h.root.quaternion.copy( avatarFrame.headRotation );
 
 		}
 
-		h.setAvatarVisible( avatar.active );
+		h.setAvatarVisible( hasAvatar );
 		h.update( dt, hi );
 
 	}
 
-	if ( avatar.active ) {
+	if ( hasAvatar ) {
 
-		const head = avatarFrame.head;
-		camera.getWorldPosition( head.pos );
-		camera.getWorldDirection( head.fwd );
-		head.yaw = Math.atan2( - head.fwd.x, - head.fwd.z );
-		head.pitch = Math.asin( THREE.MathUtils.clamp( head.fwd.y, - 1, 1 ) );
-		camera.getWorldQuaternion( avatarFrame.headQuaternion );
-		avatarFrame.velocity.copy( sim!.player.vel );
-		avatarFrame.feetY = sim!.player.pos.y - CFG.feetBelowCenter;
-		avatarFrame.grounded = sim!.player.grounded;
+		_v.set( 0, 0, - 1 ).applyQuaternion( avatarFrame.headRotation );
+		avatarFrame.headYaw = Math.atan2( - _v.x, - _v.z );
+		const player = sim!.player;
+		avatarFrame.velocity.copy( player.vel );
+		avatarFrame.feetY = player.pos.y - CFG.feetBelowCenter;
+		avatarFrame.grounded = player.grounded;
 		avatarFrame.seated = seated !== null;
 		avatarFrame.visible = vr || playing;
 		avatar.update( menu.open || pcMapOpen || vrMap.open ? 0 : dt, avatarFrame );

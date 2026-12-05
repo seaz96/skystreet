@@ -1,16 +1,15 @@
 import { test, expect } from 'bun:test';
 import * as THREE from 'three';
-import { makeInput } from '../src/physics/input.ts';
 import { findHumanoidRig, LimbIK } from '../src/avatar/rig.ts';
-import { AvatarModel, disposeModel, type AvatarFrame } from '../src/avatar/model.ts';
+import { AvatarModel, type AvatarFrame } from '../src/avatar/model.ts';
+import { disposeModels } from '../src/avatar/resources.ts';
 import { loadAvatar, validateGlb } from '../src/avatar/load.ts';
 import { encodeGlb, humanoidGlb, makeHumanoid } from './helpers/avatar.ts';
 
 const position = ( node: THREE.Object3D ) => node.getWorldPosition( new THREE.Vector3() );
 function frame(): AvatarFrame {
 
-	const input = makeInput(); input.head.pos.set( 0, 1.65, 0 );
-	return { head: input.head, headQuaternion: new THREE.Quaternion(), velocity: new THREE.Vector3(),
+	return { headPosition: new THREE.Vector3( 0, 1.65, 0 ), headRotation: new THREE.Quaternion(), headYaw: 0, velocity: new THREE.Vector3(),
 		feetY: 0, grounded: true, seated: false, visible: true,
 		hands: [ { position: new THREE.Vector3( - 0.3, 1.25, - 0.25 ), quaternion: new THREE.Quaternion(), visible: true },
 			{ position: new THREE.Vector3( 0.3, 1.25, - 0.25 ), quaternion: new THREE.Quaternion(), visible: true } ] };
@@ -32,7 +31,7 @@ test( 'Humanoid: Mixamo and Blender names, hierarchy and missing rig', () => {
 	rig.hips.add( rig.leftHand );
 	expect( () => findHumanoidRig( model ) ).toThrow( 'иерархия' );
 	expect( () => findHumanoidRig( new THREE.Group() ) ).toThrow( 'hips' );
-	disposeModel( model );
+	disposeModels( model );
 
 } );
 
@@ -42,7 +41,11 @@ test( 'IK: reaches targets with rotated parents, preserves lengths and clamps un
 
 		const root = new THREE.Group(), upper = new THREE.Bone(), lower = new THREE.Bone(), tip = new THREE.Bone();
 		root.rotation.set( 0.2, 0.7, - 0.3 ); root.scale.setScalar( 1.3 );
-		root.add( upper ); upper.add( lower ); lower.add( tip ); lower.position.x = 0.4; tip.position.x = 0.3;
+		const helper = new THREE.Object3D();
+		helper.position.x = 0.15;
+		helper.rotation.x = 0.3;
+		root.add( upper ); upper.add( helper ); helper.add( lower ); lower.add( tip );
+		lower.position.x = 0.25; tip.position.x = 0.3;
 		root.updateMatrixWorld( true );
 		new LimbIK( upper, lower, tip ).solve( target, new THREE.Vector3( 0, - 1, 0 ) );
 		expect( position( upper ).distanceTo( position( lower ) ) ).toBeCloseTo( 0.52, 5 );
@@ -69,12 +72,12 @@ test( 'Avatar: hands reach controllers; head follows pitch, yaw and roll; feet s
 
 	}
 	const footY = position( avatar.rig.leftFoot ).y;
-	f.head.pos.y -= 0.15; // Crouching bends knees, not the ground plane.
-	f.head.yaw = 0.3; f.head.pitch = 0.25;
-	f.headQuaternion.setFromEuler( new THREE.Euler( - 0.25, 0.3, 0.15, 'YXZ' ) );
+	f.headPosition.y -= 0.15; // Crouching bends knees, not the ground plane.
+	f.headYaw = 0.3;
+	f.headRotation.setFromEuler( new THREE.Euler( - 0.25, 0.3, 0.15, 'YXZ' ) );
 	avatar.update( 1 / 72, f );
 	expect( position( avatar.rig.leftFoot ).y ).toBeCloseTo( footY, 3 );
-	const expected = new THREE.Quaternion().setFromAxisAngle( THREE.Object3D.DEFAULT_UP, Math.PI ).premultiply( f.headQuaternion );
+	const expected = new THREE.Quaternion().setFromAxisAngle( THREE.Object3D.DEFAULT_UP, Math.PI ).premultiply( f.headRotation );
 	expect( avatar.rig.head.getWorldQuaternion( new THREE.Quaternion() ).angleTo( expected ) ).toBeLessThan( 1e-5 );
 	avatar.dispose();
 
@@ -88,7 +91,7 @@ test( 'Avatar: walking, jump, descent, seating, hidden and disconnected hands re
 	f.velocity.set( 0, 0, - 3 );
 	for ( let i = 0; i < 20; i ++ ) avatar.update( 1 / 72, f );
 	expect( avatar.rig.leftLeg.quaternion.angleTo( standing ) ).toBeGreaterThan( 0.01 );
-	f.grounded = false; f.velocity.y = 4; f.head.pos.y += 1;
+	f.grounded = false; f.velocity.y = 4; f.headPosition.y += 1;
 	avatar.update( 1 / 72, f );
 	const ascending = avatar.rig.leftLeg.quaternion.clone();
 	f.velocity.y = - 4; avatar.update( 1 / 72, f );
@@ -97,8 +100,8 @@ test( 'Avatar: walking, jump, descent, seating, hidden and disconnected hands re
 	avatar.update( 1 / 72, f );
 	for ( const bone of Object.values( avatar.rig ) ) expect( Number.isFinite( bone.matrixWorld.determinant() ) ).toBe( true );
 	f.visible = false; avatar.update( 1 / 72, f ); expect( avatar.group.visible ).toBe( false );
-	f.visible = true; f.head.yaw += Math.PI; avatar.update( 1 / 72, f );
-	expect( avatar.group.rotation.y ).toBeCloseTo( f.head.yaw + Math.PI );
+	f.visible = true; f.headYaw += Math.PI; avatar.update( 1 / 72, f );
+	expect( avatar.group.rotation.y ).toBeCloseTo( f.headYaw + Math.PI );
 	avatar.dispose();
 
 } );
@@ -113,6 +116,13 @@ test( 'GLB: loads actual binary skin, rejects external resources, invalid data a
 	expect( () => validateGlb( encodeGlb( { buffers: [ { uri: 'https://example.com/model.bin' } ] } ) ) ).toThrow( 'Внешние' );
 	expect( () => validateGlb( encodeGlb( { images: [ { uri: '../texture.png' } ] } ) ) ).toThrow( 'Внешние' );
 	expect( () => validateGlb( encodeGlb( { accessors: [ { count: 1e8 } ], meshes: [ { primitives: [ { attributes: { POSITION: 0 } } ] } ] } ) ) ).toThrow( 'тяжёлая' );
+	const repeatedMesh = {
+		nodes: Array.from( { length: 65 }, () => ( { mesh: 0 } ) ),
+		meshes: [ { primitives: [ { attributes: { POSITION: 0 } } ] } ],
+		accessors: [ { count: 3 } ],
+	};
+	expect( () => validateGlb( encodeGlb( repeatedMesh ) ) ).toThrow( 'тяжёлая' );
+	expect( () => validateGlb( encodeGlb( [] ) ) ).toThrow( 'метаданные' );
 	const broken = humanoidGlb(); new DataView( broken ).setUint32( 12, 0xffffffff, true );
 	expect( () => validateGlb( broken ) ).toThrow( 'заголовок' );
 
@@ -124,8 +134,10 @@ test( 'Disposal releases shared GPU resources exactly once', () => {
 	const material = new THREE.MeshBasicMaterial( { map: texture } );
 	let geometries = 0, materials = 0, textures = 0;
 	geometry.addEventListener( 'dispose', () => geometries ++ ); material.addEventListener( 'dispose', () => materials ++ ); texture.addEventListener( 'dispose', () => textures ++ );
-	group.add( new THREE.Mesh( geometry, material ), new THREE.Mesh( geometry, material ) );
-	disposeModel( group );
+	const secondScene = new THREE.Group();
+	group.add( new THREE.Mesh( geometry, material ) );
+	secondScene.add( new THREE.Line( geometry, material ) );
+	disposeModels( group, secondScene );
 	expect( [ geometries, materials, textures ] ).toEqual( [ 1, 1, 1 ] );
 
 } );
