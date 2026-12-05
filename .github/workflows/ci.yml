@@ -94,6 +94,7 @@ jobs:
           CHROME="$CHROME_BIN" SHOTS=tools/shots bun run smoke
           CHROME="$CHROME_BIN" SHOTS=tools/shots bun run scenario
           CHROME="$CHROME_BIN" SHOTS=tools/shots bun run features
+          CHROME="$CHROME_BIN" bun run test:avatar
 
       - name: Upload browser shots on failure
         if: failure()

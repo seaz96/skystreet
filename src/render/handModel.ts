@@ -68,6 +68,7 @@ export class HandModel {
 	thumbUp: number;
 	gadget: GadgetName | null;
 	holdMin: number;
+	private avatarVisible = false;
 
 	constructor( side: number ) {
 
@@ -165,6 +166,15 @@ export class HandModel {
 		this.gadget = null;
 		this.holdMin = 0;
 		this.setLook( VEHICLE_LOOK );
+
+	}
+
+	// Keep wrist panels, interaction tips and gadgets active with an imported body.
+	setAvatarVisible( visible: boolean ) {
+
+		if ( this.avatarVisible === visible ) return;
+		this.avatarVisible = visible;
+		for ( const node of this.pose.children ) if ( node !== this.screenMount && node !== this.tip ) node.visible = ! visible;
 
 	}
 

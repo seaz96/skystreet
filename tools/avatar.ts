@@ -1,0 +1,111 @@
+// End-to-end GLB upload, persistence, replacement and GPU cleanup in the built game.
+// bun tools/avatar.ts https://localhost:4173 [optional real humanoid.glb]
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { launchBrowser } from './browser.ts';
+import { humanoidGlb } from '../tests/helpers/avatar.ts';
+
+declare const window: Window & { __game: any; __avatarDisposals: number };
+const dir = await fs.mkdtemp( path.join( os.tmpdir(), 'skystreet-avatar-' ) );
+const fixture = path.join( dir, 'humanoid.glb' ), invalid = path.join( dir, 'invalid.glb' );
+await fs.writeFile( fixture, new Uint8Array( humanoidGlb() ) );
+await fs.writeFile( invalid, 'invalid GLB' );
+const browser = await launchBrowser();
+try {
+
+	const page = await browser.newPage(), errors: string[] = [];
+	page.on( 'pageerror', ( error ) => { errors.push( String( error ) ); console.error( error ); } );
+	page.on( 'console', ( message ) => { if ( message.type() === 'error' ) errors.push( message.text() ); } );
+	const ready = async () => {
+
+		await page.waitForFunction( () => window.__game?.sim && ! ( document.getElementById( 'avatar-upload' ) as HTMLButtonElement ).disabled ).catch( async ( error ) => {
+
+			console.error( await page.evaluate( () => ( { game: !! window.__game, status: document.getElementById( 'avatar-status' )?.textContent,
+				world: document.getElementById( 'status' )?.textContent } ) ) );
+			throw error;
+
+		} );
+
+	};
+	const status = () => page.$eval( '#avatar-status', ( el ) => el.textContent );
+	const upload = async ( file: string ) => {
+
+		await ( await page.$( 'input#avatar-file' ) )!.uploadFile( file );
+		await page.waitForFunction( () => ! ( document.getElementById( 'avatar-upload' ) as HTMLButtonElement ).disabled );
+
+	};
+	await page.goto( process.argv[ 2 ] || 'https://localhost:4173', { waitUntil: 'load' } );
+	await ready();
+	console.log( 'Initial load ready' );
+	await upload( fixture );
+	assert.match( ( await status() )!, /Модель: humanoid.glb/ );
+	console.log( 'Fixture installed/restored' );
+	const pose = await page.evaluate( () => {
+
+		const g = window.__game; g.manual = true; g.setPlaying( true );
+		g.forceView = { yaw: 0.3, pitch: - 0.65 }; g.advance( 30 );
+		const avatar = g.scene.getObjectByName( 'player-avatar' );
+		if ( ! avatar?.visible ) throw new Error( 'Avatar is not visible during play' );
+		const hands = [ 'mixamorigLeftHand', 'mixamorigRightHand' ].map( ( name, i ) => {
+
+			const bone = avatar.getObjectByName( name );
+			return bone.getWorldPosition( bone.position.clone() ).distanceTo( g.hands[ i ].root.position );
+
+		} );
+		g.renderer.render( g.scene, g.camera );
+		const generatedGlovesHidden = g.hands.every( ( h ) => h.pose.children.every( ( child ) => child === h.screenMount || ! child.visible ) );
+		const start = performance.now(); g.advance( 144 );
+		return { hands, generatedGlovesHidden, updateMs: ( performance.now() - start ) / 144 };
+
+	} );
+	assert.ok( pose.hands.every( ( distance ) => distance < 0.01 ), JSON.stringify( pose ) );
+	assert.ok( pose.generatedGlovesHidden );
+	await upload( invalid );
+	assert.match( ( await status() )!, /Модель не загружена/ );
+	assert.equal( await page.evaluate( () => !! window.__game.scene.getObjectByName( 'player-avatar' ) ), true );
+	await page.reload( { waitUntil: 'load' } ); await ready();
+	assert.match( ( await status() )!, /Модель: humanoid.glb/ );
+	console.log( 'Fixture installed/restored' );
+	if ( process.argv[ 3 ] ) {
+
+		await upload( path.resolve( process.argv[ 3 ] ) );
+		assert.match( ( await status() )!, /^Модель:/ );
+		await page.evaluate( () => {
+
+			const g = window.__game; g.manual = true; g.setPlaying( true );
+			g.forceView = { yaw: 0.5, pitch: - 0.8 }; g.advance( 30 );
+			g.renderer.render( g.scene, g.camera );
+			g.scene.getObjectByName( 'player-avatar' ).traverse( ( node ) => {
+
+				if ( node.isBone && ! Number.isFinite( node.matrixWorld.determinant() ) ) throw new Error( 'Invalid real model pose' );
+
+			} );
+
+		} );
+
+	}
+	await page.evaluate( () => {
+
+		window.__avatarDisposals = 0;
+		window.__game.scene.getObjectByName( 'player-avatar' ).traverse( ( node ) => {
+
+			if ( node.isMesh ) node.geometry.addEventListener( 'dispose', () => window.__avatarDisposals ++ );
+
+		} );
+
+	} );
+	await page.evaluate( () => document.getElementById( 'avatar-reset' )!.click() );
+	await page.waitForFunction( () => ( document.getElementById( 'avatar-reset' ) as HTMLButtonElement ).disabled && ! ( document.getElementById( 'avatar-upload' ) as HTMLButtonElement ).disabled );
+	assert.ok( await page.evaluate( () => window.__avatarDisposals > 0 ) );
+	await page.reload( { waitUntil: 'load' } ); await ready();
+	assert.match( ( await status() )!, /Стандартные руки/ );
+	assert.deepEqual( errors, [] );
+	console.log( 'GLB upload, IK, invalid-file fallback, persistence, replacement and disposal passed.', pose );
+
+} finally {
+
+	await browser.close(); await fs.rm( dir, { recursive: true, force: true } );
+
+}

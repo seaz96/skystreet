@@ -1,0 +1,131 @@
+import { test, expect } from 'bun:test';
+import * as THREE from 'three';
+import { makeInput } from '../src/physics/input.ts';
+import { findHumanoidRig, LimbIK } from '../src/avatar/rig.ts';
+import { AvatarModel, disposeModel, type AvatarFrame } from '../src/avatar/model.ts';
+import { loadAvatar, validateGlb } from '../src/avatar/load.ts';
+import { encodeGlb, humanoidGlb, makeHumanoid } from './helpers/avatar.ts';
+
+const position = ( node: THREE.Object3D ) => node.getWorldPosition( new THREE.Vector3() );
+function frame(): AvatarFrame {
+
+	const input = makeInput(); input.head.pos.set( 0, 1.65, 0 );
+	return { head: input.head, headQuaternion: new THREE.Quaternion(), velocity: new THREE.Vector3(),
+		feetY: 0, grounded: true, seated: false, visible: true,
+		hands: [ { position: new THREE.Vector3( - 0.3, 1.25, - 0.25 ), quaternion: new THREE.Quaternion(), visible: true },
+			{ position: new THREE.Vector3( 0.3, 1.25, - 0.25 ), quaternion: new THREE.Quaternion(), visible: true } ] };
+
+}
+
+test( 'Humanoid: Mixamo and Blender names, hierarchy and missing rig', () => {
+
+	const model = makeHumanoid(), rig = findHumanoidRig( model );
+	expect( rig.leftArm.name ).toBe( 'mixamorig:LeftArm' );
+	const names = { hips: 'pelvis', head: 'head', leftArm: 'upper_arm.L', leftForeArm: 'forearm.L', leftHand: 'hand.L',
+		rightArm: 'upper_arm.R', rightForeArm: 'forearm.R', rightHand: 'hand.R', leftUpLeg: 'thigh.L', leftLeg: 'shin.L',
+		leftFoot: 'foot.L', rightUpLeg: 'thigh.R', rightLeg: 'shin.R', rightFoot: 'foot.R' };
+	for ( const key of Object.keys( names ) as ( keyof typeof names )[] ) rig[ key ].name = names[ key ];
+	expect( findHumanoidRig( model ).leftForeArm ).toBe( rig.leftForeArm );
+	rig.leftArm.scale.x = 2;
+	expect( () => findHumanoidRig( model ) ).toThrow( 'масштаб' );
+	rig.leftArm.scale.x = 1;
+	rig.hips.add( rig.leftHand );
+	expect( () => findHumanoidRig( model ) ).toThrow( 'иерархия' );
+	expect( () => findHumanoidRig( new THREE.Group() ) ).toThrow( 'hips' );
+	disposeModel( model );
+
+} );
+
+test( 'IK: reaches targets with rotated parents, preserves lengths and clamps unreachable targets', () => {
+
+	for ( const target of [ new THREE.Vector3( 0.3, 0.4, - 0.2 ), new THREE.Vector3( 30, - 20, 10 ), new THREE.Vector3() ] ) {
+
+		const root = new THREE.Group(), upper = new THREE.Bone(), lower = new THREE.Bone(), tip = new THREE.Bone();
+		root.rotation.set( 0.2, 0.7, - 0.3 ); root.scale.setScalar( 1.3 );
+		root.add( upper ); upper.add( lower ); lower.add( tip ); lower.position.x = 0.4; tip.position.x = 0.3;
+		root.updateMatrixWorld( true );
+		new LimbIK( upper, lower, tip ).solve( target, new THREE.Vector3( 0, - 1, 0 ) );
+		expect( position( upper ).distanceTo( position( lower ) ) ).toBeCloseTo( 0.52, 5 );
+		expect( position( lower ).distanceTo( position( tip ) ) ).toBeCloseTo( 0.39, 5 );
+		if ( target.length() > 0.11 && target.length() < 0.91 ) expect( position( tip ).distanceTo( target ) ).toBeLessThan( 1e-5 );
+		expect( position( tip ).length() ).toBeLessThanOrEqual( 0.91 );
+		expect( Number.isFinite( tip.matrixWorld.determinant() ) ).toBe( true );
+
+	}
+
+} );
+
+test( 'Avatar: hands reach controllers; head follows pitch, yaw and roll; feet stay on ground', () => {
+
+	const avatar = new AvatarModel( makeHumanoid(), 1.65 ), f = frame();
+	avatar.update( 1 / 72, f );
+	expect( position( avatar.rig.leftHand ).distanceTo( f.hands[ 0 ].position ) ).toBeLessThan( 0.001 );
+	expect( position( avatar.rig.rightHand ).distanceTo( f.hands[ 1 ].position ) ).toBeLessThan( 0.001 );
+	// T-pose hands point sideways in the source; they must now point along the controller ray.
+	for ( const [ bone, sign ] of [ [ avatar.rig.leftHand, 1 ], [ avatar.rig.rightHand, - 1 ] ] as const ) {
+
+		const direction = new THREE.Vector3( sign, 0, 0 ).applyQuaternion( bone.getWorldQuaternion( new THREE.Quaternion() ) );
+		expect( direction.distanceTo( new THREE.Vector3( 0, 0, - 1 ) ) ).toBeLessThan( 1e-5 );
+
+	}
+	const footY = position( avatar.rig.leftFoot ).y;
+	f.head.pos.y -= 0.15; // Crouching bends knees, not the ground plane.
+	f.head.yaw = 0.3; f.head.pitch = 0.25;
+	f.headQuaternion.setFromEuler( new THREE.Euler( - 0.25, 0.3, 0.15, 'YXZ' ) );
+	avatar.update( 1 / 72, f );
+	expect( position( avatar.rig.leftFoot ).y ).toBeCloseTo( footY, 3 );
+	const expected = new THREE.Quaternion().setFromAxisAngle( THREE.Object3D.DEFAULT_UP, Math.PI ).premultiply( f.headQuaternion );
+	expect( avatar.rig.head.getWorldQuaternion( new THREE.Quaternion() ).angleTo( expected ) ).toBeLessThan( 1e-5 );
+	avatar.dispose();
+
+} );
+
+test( 'Avatar: walking, jump, descent, seating, hidden and disconnected hands remain finite', () => {
+
+	const avatar = new AvatarModel( makeHumanoid(), 1.65 ), f = frame();
+	avatar.update( 1 / 72, f );
+	const standing = avatar.rig.leftLeg.quaternion.clone();
+	f.velocity.set( 0, 0, - 3 );
+	for ( let i = 0; i < 20; i ++ ) avatar.update( 1 / 72, f );
+	expect( avatar.rig.leftLeg.quaternion.angleTo( standing ) ).toBeGreaterThan( 0.01 );
+	f.grounded = false; f.velocity.y = 4; f.head.pos.y += 1;
+	avatar.update( 1 / 72, f );
+	const ascending = avatar.rig.leftLeg.quaternion.clone();
+	f.velocity.y = - 4; avatar.update( 1 / 72, f );
+	expect( avatar.rig.leftLeg.quaternion.angleTo( ascending ) ).toBeGreaterThan( 0.01 );
+	f.seated = true; f.hands[ 0 ].visible = false;
+	avatar.update( 1 / 72, f );
+	for ( const bone of Object.values( avatar.rig ) ) expect( Number.isFinite( bone.matrixWorld.determinant() ) ).toBe( true );
+	f.visible = false; avatar.update( 1 / 72, f ); expect( avatar.group.visible ).toBe( false );
+	f.visible = true; f.head.yaw += Math.PI; avatar.update( 1 / 72, f );
+	expect( avatar.group.rotation.y ).toBeCloseTo( f.head.yaw + Math.PI );
+	avatar.dispose();
+
+} );
+
+test( 'GLB: loads actual binary skin, rejects external resources, invalid data and excessive complexity', async () => {
+
+	const avatar = await loadAvatar( new Blob( [ humanoidGlb() ] ), 1.65 );
+	avatar.update( 1 / 72, frame() );
+	expect( avatar.rig.leftHand.name ).toBe( 'mixamorigLeftHand' );
+	avatar.dispose();
+	expect( () => validateGlb( new ArrayBuffer( 4 ) ) ).toThrow( 'GLB' );
+	expect( () => validateGlb( encodeGlb( { buffers: [ { uri: 'https://example.com/model.bin' } ] } ) ) ).toThrow( 'Внешние' );
+	expect( () => validateGlb( encodeGlb( { images: [ { uri: '../texture.png' } ] } ) ) ).toThrow( 'Внешние' );
+	expect( () => validateGlb( encodeGlb( { accessors: [ { count: 1e8 } ], meshes: [ { primitives: [ { attributes: { POSITION: 0 } } ] } ] } ) ) ).toThrow( 'тяжёлая' );
+	const broken = humanoidGlb(); new DataView( broken ).setUint32( 12, 0xffffffff, true );
+	expect( () => validateGlb( broken ) ).toThrow( 'заголовок' );
+
+} );
+
+test( 'Disposal releases shared GPU resources exactly once', () => {
+
+	const group = new THREE.Group(), geometry = new THREE.BoxGeometry(), texture = new THREE.Texture();
+	const material = new THREE.MeshBasicMaterial( { map: texture } );
+	let geometries = 0, materials = 0, textures = 0;
+	geometry.addEventListener( 'dispose', () => geometries ++ ); material.addEventListener( 'dispose', () => materials ++ ); texture.addEventListener( 'dispose', () => textures ++ );
+	group.add( new THREE.Mesh( geometry, material ), new THREE.Mesh( geometry, material ) );
+	disposeModel( group );
+	expect( [ geometries, materials, textures ] ).toEqual( [ 1, 1, 1 ] );
+
+} );

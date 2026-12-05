@@ -9,6 +9,8 @@ import { Journal } from './app/journal.ts';
 import { createSky } from './render/sky.ts';
 import { Cable } from './render/cables.ts';
 import { HandModel, VEHICLE_LOOK } from './render/handModel.ts';
+import { AvatarController } from './avatar/ui.ts';
+import type { AvatarFrame } from './avatar/model.ts';
 import { Cape } from './render/cape.ts';
 import { Banner } from './render/hud.ts';
 import { WristPanel } from './render/wristPanel.ts';
@@ -237,6 +239,11 @@ const audio = new GameAudio();
 audio.setVolumes( settings.vol );
 const hands = [ new HandModel( 0 ), new HandModel( 1 ) ];
 for ( const h of hands ) scene.add( h.root );
+const avatar = new AvatarController( scene, CFG.feetBelowCenter + CFG.eyeAboveCenter );
+const avatarFrame: AvatarFrame = {
+	head: makeInput().head, headQuaternion: new THREE.Quaternion(), hands: hands.map( ( h ) => h.root ), velocity: new THREE.Vector3(),
+	feetY: 0, grounded: false, seated: false, visible: false,
+};
 const wrist = new WristPanel();
 wrist.mesh.position.set( 0, 0, 0.002 );
 hands[ 0 ].screenMount.add( wrist.mesh );
@@ -2274,6 +2281,9 @@ function updateCables() {
 function updateHands( dt: number ) {
 
 	const vr = renderer.xr.isPresenting;
+	// Desktop hand positions were sampled before the physics step; follow its displacement.
+	camera.getWorldPosition( _v );
+	_v.sub( input.head.pos );
 	for ( let s = 0; s < 2; s ++ ) {
 
 		const h = hands[ s ];
@@ -2290,12 +2300,30 @@ function updateHands( dt: number ) {
 
 			h.root.visible = playing && ! menu.open;
 			if ( ! h.root.visible ) continue;
-			h.root.position.copy( hi.pos );
+			h.root.position.copy( hi.pos ).add( _v );
 			camera.getWorldQuaternion( h.root.quaternion );
 
 		}
 
+		h.setAvatarVisible( avatar.active );
 		h.update( dt, hi );
+
+	}
+
+	if ( avatar.active ) {
+
+		const head = avatarFrame.head;
+		camera.getWorldPosition( head.pos );
+		camera.getWorldDirection( head.fwd );
+		head.yaw = Math.atan2( - head.fwd.x, - head.fwd.z );
+		head.pitch = Math.asin( THREE.MathUtils.clamp( head.fwd.y, - 1, 1 ) );
+		camera.getWorldQuaternion( avatarFrame.headQuaternion );
+		avatarFrame.velocity.copy( sim!.player.vel );
+		avatarFrame.feetY = sim!.player.pos.y - CFG.feetBelowCenter;
+		avatarFrame.grounded = sim!.player.grounded;
+		avatarFrame.seated = seated !== null;
+		avatarFrame.visible = vr || playing;
+		avatar.update( menu.open || pcMapOpen || vrMap.open ? 0 : dt, avatarFrame );
 
 	}
 

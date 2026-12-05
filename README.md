@@ -17,6 +17,10 @@ The interface is in Russian for now.
 - **Scarlet Cape** · *Is it a bird? Is it a plane?*<br>Free flight wherever your hand points.
 - **Night Guardian** · *A signal on the clouds*<br>A grapnel gun and a cape to glide on.
 
+## Custom player models
+
+Upload a rigged `.glb` in **Герой → Модель персонажа** on the start page. Humanoid Mixamo/Blender skeletons follow your hands, head, walking and jumps in VR and on PC. The model stays in this browser. [Model requirements and usage](docs/avatars.md).
+
 ## Vehicles
 
 A car, a stick-shift car, a flying car, a helicopter, a plane and a UFO. Call one from the menu and drive it with your hands: grab the wheel, the yoke or the levers.

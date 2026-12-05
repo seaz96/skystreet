@@ -11,6 +11,7 @@
     "preview": "bun scripts/serve.ts --preview",
     "check": "bun check --no-script && bun check --no-script -p src && bun check --no-script -p tools",
     "test": "bun test",
+    "test:avatar": "bun tools/avatar.ts https://localhost:4173",
     "smoke": "bun tools/smoke.ts https://localhost:4173 test",
     "scenario": "bun tools/scenario.ts https://localhost:4173 test",
     "trace:glide": "bun tools/trace-glide.ts",

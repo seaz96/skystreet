@@ -1,0 +1,106 @@
+import type * as THREE from 'three';
+import { loadAvatar } from './load.ts';
+import type { AvatarFrame, AvatarModel } from './model.ts';
+import { readAvatar, saveAvatar } from './store.ts';
+
+export class AvatarController {
+
+	private current: AvatarModel | null = null;
+	private file = document.getElementById( 'avatar-file' ) as HTMLInputElement;
+	private upload = document.getElementById( 'avatar-upload' ) as HTMLButtonElement;
+	private reset = document.getElementById( 'avatar-reset' ) as HTMLButtonElement;
+	private status = document.getElementById( 'avatar-status' )!;
+	private busy = false;
+
+	constructor( private scene: THREE.Scene, private eyeHeight: number ) {
+
+		this.upload.addEventListener( 'click', () => this.file.click() );
+		this.file.addEventListener( 'change', () => {
+
+			const file = this.file.files?.[ 0 ];
+			this.file.value = '';
+			if ( file ) void this.install( file, file.name, true );
+
+		} );
+		this.reset.addEventListener( 'click', () => void this.remove() );
+		void this.restore();
+
+	}
+
+	get active() { return this.current !== null; }
+
+	update( dt: number, frame: AvatarFrame ) { this.current?.update( dt, frame ); }
+
+	private setBusy( busy: boolean ) {
+
+		this.busy = busy;
+		this.file.disabled = busy;
+		this.upload.disabled = busy;
+		this.reset.disabled = busy || ! this.current;
+
+	}
+
+	private async restore() {
+
+		this.setBusy( true );
+		try {
+
+			const saved = await readAvatar();
+			if ( saved ) await this.install( saved.blob, saved.name, false );
+
+		} catch {
+
+			this.status.textContent = 'Хранилище недоступно. Можно загрузить модель на эту сессию.';
+
+		} finally { this.setBusy( false ); }
+
+	}
+
+	private async install( blob: Blob, name: string, persist: boolean ) {
+
+		this.setBusy( true );
+		this.status.textContent = 'Загрузка модели…';
+		try {
+
+			const next = await loadAvatar( blob, this.eyeHeight );
+			this.current?.dispose();
+			this.current = next;
+			next.group.visible = false;
+			this.scene.add( next.group );
+			this.status.textContent = `Модель: ${name}`;
+			if ( persist ) {
+
+				try { await saveAvatar( { name, blob: new Blob( [ blob ], { type: 'model/gltf-binary' } ) } ); }
+				catch { this.status.textContent += ' · Не удалось сохранить: модель доступна до закрытия страницы.'; }
+
+			}
+
+		} catch ( error ) {
+
+			this.status.textContent = `Модель не загружена: ${error instanceof Error ? error.message : String( error )}`;
+
+		} finally { this.setBusy( false ); }
+
+	}
+
+	private async remove() {
+
+		if ( this.busy ) return;
+		this.setBusy( true );
+		try {
+
+			await saveAvatar( null );
+			this.status.textContent = 'Стандартные руки героя.';
+
+		} catch { this.status.textContent = 'Стандартные руки героя. Сохранённую модель удалить не удалось: она может вернуться при перезагрузке.'; }
+		finally {
+
+			this.current?.dispose();
+			this.current = null;
+			this.setBusy( false );
+
+		}
+
+	}
+
+}

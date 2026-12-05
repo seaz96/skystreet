@@ -92,6 +92,15 @@
 			<section class="section">
 				<div class="section-head"><span class="icon">rocket_launch</span><div><h2>Герой</h2><p>В VR меняется на экране левого запястья</p></div></div>
 				<div class="connected" id="modes"></div>
+				<p class="group-label">Модель персонажа</p>
+				<p>GLB с гуманоидным скелетом Mixamo или Blender, до 32 МБ. Модель сохраняется в этом браузере и используется для любого героя.</p>
+				<div class="hero-actions">
+					<button id="avatar-upload" class="btn tonal"><span class="icon">upload</span>Загрузить GLB</button>
+					<input id="avatar-file" type="file" accept=".glb,model/gltf-binary" hidden />
+					<button id="avatar-reset" class="btn text" disabled>Стандартная модель</button>
+				</div>
+				<details><summary>Требования к модели</summary><p>Нужен GLB 2.0 со встроенными текстурами, без сжатия Draco/KTX2, в A- или T-позе: +Y вверх, лицо к +Z. Кости: Hips, Head, Left/Right Arm, ForeArm, Hand, UpLeg, Leg, Foot (Mixamo); либо pelvis, head, upper_arm.L/R, forearm.L/R, hand.L/R, thigh.L/R, shin.L/R, foot.L/R (Blender). Текстуры до 4096 × 4096, суммарно до 32 млн пикселей. До 150 тыс. треугольников, 250 тыс. вершин, 64 частей и 256 костей на skin. Голова скрыта от камеры первого лица.</p></details>
+				<p id="avatar-status" role="status" aria-live="polite">Стандартные руки героя.</p>
 				<label class="switch-row">
 					<span class="text"><b>Комфорт-виньетка</b><span>Затемняет края при быстром движении, меньше укачивает</span></span>
 					<span class="switch"><input type="checkbox" id="comfort" checked /><span class="track"></span><span class="handle"><span class="icon">check</span></span></span>
