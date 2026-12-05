@@ -111,3 +111,35 @@ export function humanoidGlb( subdivisions = 1 ) {
 	return encodeGlb( json, binary );
 
 }
+
+export async function meshoptHumanoidGlb( extension = 'EXT_meshopt_compression' ) {
+
+	const { MeshoptEncoder } = await import( 'meshoptimizer/encoder' );
+	await MeshoptEncoder.ready;
+	const data = humanoidGlb();
+	const jsonLength = new DataView( data ).getUint32( 12, true );
+	const json = JSON.parse( new TextDecoder().decode( new Uint8Array( data, 20, jsonLength ) ) );
+	const binary = new Uint8Array( data, 28 + jsonLength );
+
+	const positions = json.accessors[ json.meshes[ 0 ].primitives[ 0 ].attributes.POSITION ];
+	const view = json.bufferViews[ positions.bufferView ];
+	const stride = 3 * Float32Array.BYTES_PER_ELEMENT;
+	const source = binary.subarray( view.byteOffset, view.byteOffset + view.byteLength );
+	const compressed = MeshoptEncoder.encodeGltfBuffer( source, positions.count, stride, 'ATTRIBUTES' );
+
+	const packed = new Uint8Array( binary.length + compressed.length );
+	packed.set( binary );
+	packed.set( compressed, binary.length );
+	json.buffers[ 0 ].byteLength = packed.length;
+	view.buffer = json.buffers.length;
+	view.byteOffset = 0;
+	json.buffers.push( { byteLength: view.byteLength, extensions: { [ extension ]: { fallback: true } } } );
+	view.extensions = { [ extension ]: {
+		buffer: 0, byteOffset: binary.length, byteLength: compressed.length, byteStride: stride,
+		count: positions.count, mode: 'ATTRIBUTES',
+	} };
+	json.extensionsUsed = [ extension ];
+	json.extensionsRequired = [ extension ];
+	return encodeGlb( json, packed );
+
+}

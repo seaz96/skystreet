@@ -4,7 +4,7 @@ import { findHumanoidRig, LimbIK } from '../src/avatar/rig.ts';
 import { AvatarModel, type AvatarFrame } from '../src/avatar/model.ts';
 import { disposeModels } from '../src/avatar/resources.ts';
 import { loadAvatar, validateGlb } from '../src/avatar/load.ts';
-import { encodeGlb, humanoidGlb, makeHumanoid } from './helpers/avatar.ts';
+import { encodeGlb, humanoidGlb, makeHumanoid, meshoptHumanoidGlb } from './helpers/avatar.ts';
 
 const position = ( node: THREE.Object3D ) => node.getWorldPosition( new THREE.Vector3() );
 function frame(): AvatarFrame {
@@ -118,6 +118,27 @@ test( 'GLB: loads actual binary skin, rejects external resources, and invalid da
 	expect( () => validateGlb( encodeGlb( [] ) ) ).toThrow( 'метаданные' );
 	const broken = humanoidGlb(); new DataView( broken ).setUint32( 12, 0xffffffff, true );
 	expect( () => validateGlb( broken ) ).toThrow( 'заголовок' );
+
+} );
+
+test( 'GLB: decodes and poses Meshopt skins with either glTF extension name', async () => {
+
+	for ( const extension of [ 'EXT_meshopt_compression', 'KHR_meshopt_compression' ] ) {
+
+		const avatar = await loadAvatar( new Blob( [ await meshoptHumanoidGlb( extension ) ] ), 1.65 );
+		try {
+
+			const pose = frame();
+			avatar.update( 1 / 72, pose );
+			expect( position( avatar.rig.leftHand ).distanceTo( pose.hands[ 0 ].position ) ).toBeLessThan( 0.001 );
+
+		} finally {
+
+			avatar.dispose();
+
+		}
+
+	}
 
 } );
 

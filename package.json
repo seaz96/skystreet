@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "leaflet": "^1.9.4",
+    "meshoptimizer": "~1.1.1",
     "three": "^0.187.0",
     "three-mesh-bvh": "^0.10.0"
   },

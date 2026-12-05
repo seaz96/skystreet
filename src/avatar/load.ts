@@ -2,9 +2,12 @@ import * as THREE from 'three';
 import { AvatarModel } from './model.ts';
 import { disposeModels } from './resources.ts';
 
+const MESHOPT_EXTENSIONS = [ 'EXT_meshopt_compression', 'KHR_meshopt_compression' ];
+
 interface GlbMetadata {
 	buffers?: { uri?: string }[];
 	images?: { uri?: string }[];
+	extensionsUsed?: string[];
 }
 
 function readMetadata( data: ArrayBuffer ): GlbMetadata {
@@ -40,20 +43,24 @@ function readMetadata( data: ArrayBuffer ): GlbMetadata {
 
 export function validateGlb( data: ArrayBuffer ) {
 
-	const { buffers = [], images = [] } = readMetadata( data );
+	const { buffers = [], images = [], extensionsUsed = [] } = readMetadata( data );
 	for ( const { uri } of [ ...buffers, ...images ] ) {
 
 		if ( uri && ! uri.startsWith( 'data:' ) ) throw new Error( 'Текстуры и буферы должны быть встроены в GLB. Внешние файлы не поддерживаются.' );
 
 	}
+	return { usesMeshopt: MESHOPT_EXTENSIONS.some( ( extension ) => extensionsUsed.includes( extension ) ) };
 
 }
 
 export async function loadAvatar( blob: Blob, eyeHeight: number ) {
 
 	const data = await blob.arrayBuffer();
-	validateGlb( data );
-	const { GLTFLoader } = await import( 'three/addons/loaders/GLTFLoader.js' );
+	const { usesMeshopt } = validateGlb( data );
+	const [ { GLTFLoader }, meshopt ] = await Promise.all( [
+		import( 'three/addons/loaders/GLTFLoader.js' ),
+		usesMeshopt ? import( 'meshoptimizer/decoder' ) : null,
+	] );
 	const manager = new THREE.LoadingManager();
 	manager.setURLModifier( ( url ) => {
 
@@ -61,7 +68,14 @@ export async function loadAvatar( blob: Blob, eyeHeight: number ) {
 		return url;
 
 	} );
-	const { scene, scenes } = await new GLTFLoader( manager ).parseAsync( data, '' );
+	const loader = new GLTFLoader( manager );
+	if ( meshopt ) {
+
+		if ( ! meshopt.MeshoptDecoder.supported ) throw new Error( 'Для моделей Meshopt нужен браузер с поддержкой WebAssembly.' );
+		loader.setMeshoptDecoder( meshopt.MeshoptDecoder );
+
+	}
+	const { scene, scenes } = await loader.parseAsync( data, '' );
 	try {
 
 		// Keep descendants attached to their original transforms.
