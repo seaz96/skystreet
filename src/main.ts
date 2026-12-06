@@ -6,6 +6,7 @@ import { XRInput } from './app/xrInput.ts';
 import { Rumble } from './app/rumble.ts';
 import { DesktopInput } from './app/desktopInput.ts';
 import { Journal } from './app/journal.ts';
+import { GpuTiming } from './app/gpuTiming.ts';
 import { createSky } from './render/sky.ts';
 import { Cable } from './render/cables.ts';
 import { HandModel, VEHICLE_LOOK } from './render/handModel.ts';
@@ -199,6 +200,7 @@ const DEFAULT_CABLE = { color: 0x2b2b2b, tipColor: 0xc0c6cc, radius: 0.012 };
 const renderer = new THREE.WebGLRenderer( { antialias: true, powerPreference: 'high-performance' } );
 renderer.setPixelRatio( Math.min( window.devicePixelRatio, 2 ) );
 renderer.setSize( window.innerWidth, window.innerHeight );
+const gpuTiming = new GpuTiming( renderer.getContext() );
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType( 'local-floor' );
 renderer.xr.setFoveation( 0.6 );
@@ -1957,12 +1959,22 @@ function worldSummary() {
 
 }
 
+function gpuDescription() {
+
+	const gl = renderer.getContext();
+	const ext = gl.getExtension( 'WEBGL_debug_renderer_info' );
+	return ext ? String( gl.getParameter( ext.UNMASKED_RENDERER_WEBGL ) ) : String( gl.getParameter( gl.RENDERER ) );
+
+}
+
 function journalHeader() {
 
 	return [
 		`Skystreet ${location.origin}${location.pathname}${location.search}`,
 		`браузер: ${navigator.userAgent}`,
 		`экран: ${innerWidth}×${innerHeight}, плотность ${devicePixelRatio}`,
+		`WebGL: ${renderer.getContext().getParameter( renderer.getContext().VERSION )}, GPU timer: ${gpuTiming.supported ? 'доступен' : 'недоступен'}`,
+		`GPU: ${gpuDescription()}`,
 		`карта: ${worldId}${worldSummary()}`,
 		`герой: ${sim?.modeName ?? '-'}${seated ? `, в транспорте ${seated.kind}` : ''}`,
 		`моды: ${modManager.list().filter( ( m ) => ! m.builtin || ! m.enabled ).map( ( m ) => `${m.id}${m.enabled ? '' : ' (выкл)'}` ).join( ', ' ) || 'только встроенные'}`,
@@ -1974,7 +1986,7 @@ function journalHeader() {
 function setJournal( on: boolean ) {
 
 	if ( on ) journal.start( renderer.getContext(), journalHeader() );
-	else journal.stop();
+	else { journal.stop(); gpuTiming.clear(); }
 	ui.journalOn.checked = on;
 	store.set( 'journal', on ? '1' : '0' );
 	showJournal();
@@ -2863,6 +2875,9 @@ function frameContext() {
 
 }
 
+let gpuSamples: number[] = [];
+let gpuSummaryAt = 0;
+
 function frame( time: number ) {
 
 	journal.beginFrame( time, renderer.xr.isPresenting ? renderer.xr.getSession()?.frameRate ?? null : null, frameContext );
@@ -2878,8 +2893,32 @@ function frame( time: number ) {
 	const t0 = performance.now();
 	update( dt );
 	const t1 = performance.now();
-	render( dt );
+	if ( journal.on ) gpuSamples.push( ...gpuTiming.begin() );
+	try {
+
+		render( dt );
+
+	} finally {
+
+		if ( journal.on ) gpuTiming.end();
+
+	}
 	journal.endFrame( t1 - t0, performance.now() - t1 );
+	if ( journal.on && time - gpuSummaryAt >= 5000 ) {
+
+		const size = renderer.getDrawingBufferSize( new THREE.Vector2() );
+		const info = renderer.info;
+		const avg = gpuSamples.reduce( ( a, b ) => a + b, 0 ) / Math.max( 1, gpuSamples.length );
+		journal.add( `рендер: буфер ${size.x}×${size.y}, DPR ${renderer.getPixelRatio()}, вызовов ${info.render.calls}, треугольников ${info.render.triangles}, геометрий ${info.memory.geometries}, текстур ${info.memory.textures} | GPU ${gpuSamples.length ? `ср ${avg.toFixed( 1 )} макс ${Math.max( ...gpuSamples ).toFixed( 1 )} мс (${gpuSamples.length} замеров)` : 'нет замеров'} | вкладка ${document.visibilityState}, фокус ${document.hasFocus()}` );
+		gpuSummaryAt = time;
+		gpuSamples = [];
+
+	} else if ( ! journal.on ) {
+
+		gpuSamples = [];
+		gpuSummaryAt = time;
+
+	}
 
 }
 
